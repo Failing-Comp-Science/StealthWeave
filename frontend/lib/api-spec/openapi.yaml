@@ -34,13 +34,11 @@ paths:
       tags: [stego]
       summary: Compute payload capacity across all compression presets
       description: >
-        Uploads a cover (image or video) and returns the maximum payload
-        capacity for every compression preset, computed from the high-texture
-        DCT block count (image) or usable I-frame DCT coefficient slots (video)
-        at each preset's target quality. The cover type is detected server-side
+        Uploads a cover image and returns the maximum payload
+        capacity for every compression preset, computed from the spatial
+        LSB budget. The cover type is detected server-side
         and the cover/payload matrix is enforced there:
-        IMAGE cover -> {TEXT_MESSAGE, TEXT_FILE, IMAGE};
-        VIDEO cover -> {TEXT_MESSAGE, TEXT_FILE, IMAGE}.
+        IMAGE cover -> {TEXT_MESSAGE, TEXT_FILE, IMAGE}.
         Invalid combinations return 400.
 
         NOTE: modeled as POST (not GET) because a browser cannot attach a
@@ -59,7 +57,7 @@ paths:
             Unified user-facing preset (LOSSLESS | CHAT_STANDARD | CHAT_HD).
             An explicitly sent legacy `compression_preset` wins over it for old
             clients. Legacy tokens (LOCAL_HIGH_CAPACITY, light/standard/heavy,
-            bare QF/CRF) are still accepted and resolve onto the unified axis.
+            bare QF) are still accepted and resolve onto the unified axis.
             Default: LOSSLESS.
           schema:
             $ref: "#/components/schemas/Preset"
@@ -80,7 +78,7 @@ paths:
                 cover:
                   type: string
                   format: binary
-                  description: Cover image or video file
+                  description: Cover image file
       responses:
         "200":
           description: Capacity for every preset
@@ -221,27 +219,29 @@ paths:
     post:
       operationId: stegoAnalyze
       tags: [stego]
-      summary: Run classical LSB steganalysis on an image
+      summary: Run steganalysis for an image or text
       description: >
-        Uploads an image and returns chi-square, sample pair analysis,
-        RS-analysis, primary sets, sequential Weighted Stego, and a sequential
-        HSTG v1 header scan, plus an overall verdict (likely_clean |
-        lsb_suspected). Verdict is this app's HSTG LSB wrapper, sequential WS,
-        or SPA and RS together. Chi-square and primary sets are reported but do
-        not vote. Short typed messages often miss WS but still carry the HSTG
-        header. Leftover JPEG DCT-QIM files may look clean.
+        Sniffs the carrier and runs the suite that can see it. Lossless images
+        still return chi-square, sample pairs, RS, primary sets, sequential
+        Weighted Stego, and the HSTG header scan. JPEG files get a DCT-QIM
+        frame check instead of SPA/RS on decoded pixels. Text
+        runs its own suite. Verdict is likely_clean, stego_suspected,
+        inconclusive, or the spatial alias lsb_suspected. suspected_modes names
+        the mode. not_tested lists modes that were not checked.
       requestBody:
         required: true
         content:
           multipart/form-data:
             schema:
               type: object
-              required: [cover]
               properties:
                 cover:
                   type: string
                   format: binary
-                  description: Image to analyse (PNG/JPEG/BMP)
+                  description: Image or text file
+                text:
+                  type: string
+                  description: Pasted text or URL, used when cover is omitted
       responses:
         "200":
           description: Detector scores
@@ -287,110 +287,6 @@ paths:
                 $ref: "#/components/schemas/DecodeResponse"
         "400":
           description: Wrong password, corrupted bytes, or not a stego image
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-  /stego/video/encode:
-    post:
-      operationId: stegoVideoEncode
-      tags: [stego]
-      summary: Embed a payload into a video cover
-      description: >
-        Embeds an HSTG v2 container into a video using the I-frame DCT-QIM
-        engine with an H.264 CRF re-encode. Returns the stego MP4 bytes.
-        `compress=false` (default) skips DEFLATE.
-      requestBody:
-        required: true
-        content:
-          multipart/form-data:
-            schema:
-              type: object
-              properties:
-                cover:
-                  type: string
-                  format: binary
-                  description: Cover video
-                payload_type:
-                  type: string
-                  enum: [TEXT_MESSAGE, TEXT_FILE, IMAGE]
-                  default: TEXT_MESSAGE
-                preset:
-                  type: string
-                  default: LOSSLESS
-                  description: Unified preset (LOSSLESS | CHAT_STANDARD | CHAT_HD); legacy tokens (LOCAL_HIGH_CAPACITY, light | standard | heavy, bare CRF) still accepted
-                password:
-                  type: string
-                  default: ""
-                compress:
-                  type: boolean
-                  default: false
-                  description: "LEGACY: Apply DEFLATE"
-                compression_preset:
-                  type: string
-                  enum: [NO_COMPRESSION, CHAT_STANDARD, CHAT_HD]
-                  default: NO_COMPRESSION
-                  description: "LEGACY: Channel compression preset"
-                carrier_preset:
-                  type: string
-                  enum: [chat_standard, chat_hd, lossless_high_capacity]
-                  default: chat_standard
-                  description: "LEGACY: Carrier preset"
-                payload_compression:
-                  type: string
-                  enum: [NO_COMPRESSION, DEFLATE]
-                  description: "LEGACY: Explicit payload compression choice"
-                message:
-                  type: string
-                  default: ""
-                payload_file:
-                  type: string
-                  format: binary
-                payload_image:
-                  type: string
-                  format: binary
-      responses:
-        "200":
-          description: Stego MP4 bytes
-          content:
-            video/mp4:
-              schema: {}
-        "400":
-          description: Invalid cover/payload or payload too large
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-  /stego/video/decode:
-    post:
-      operationId: stegoVideoDecode
-      tags: [stego]
-      summary: Extract the payload from a stego video
-      description: Reads the container back from a video and returns its payload.
-      requestBody:
-        required: true
-        content:
-          multipart/form-data:
-            schema:
-              type: object
-              required: [stego]
-              properties:
-                stego:
-                  type: string
-                  format: binary
-                  description: Stego video
-                password:
-                  type: string
-                  default: ""
-      responses:
-        "200":
-          description: Recovered payload
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/DecodeResponse"
-        "400":
-          description: Wrong password, corrupted bytes, or not a stego video
           content:
             application/json:
               schema:
@@ -623,13 +519,77 @@ components:
         version:
           type: integer
           nullable: true
+    SuiteReport:
+      type: object
+      required: [id, decision, score, mode, limitations]
+      properties:
+        id:
+          type: string
+        decision:
+          type: string
+          enum: [clean, suspicious, inconclusive, not_applicable]
+        score:
+          type: number
+        mode:
+          type: string
+        limitations:
+          type: array
+          items:
+            type: string
+        placement:
+          type: string
+          nullable: true
+        estimates:
+          type: object
+          nullable: true
+          additionalProperties: true
+    SuspectedMode:
+      type: object
+      required: [mode, evidence]
+      properties:
+        mode:
+          type: string
+        placement:
+          type: string
+          nullable: true
+        evidence:
+          type: array
+          items:
+            type: string
+        estimates:
+          type: object
+          nullable: true
+          additionalProperties: true
+    NotTestedMode:
+      type: object
+      required: [mode, reason]
+      properties:
+        mode:
+          type: string
+        reason:
+          type: string
     AnalyzeResponse:
       type: object
-      required: [verdict, chi_square, sample_pairs, rs_analysis, primary_sets, sequential_ws, hstg_header]
+      required: [verdict, media_kind, suspected_modes, suites, not_tested]
       properties:
         verdict:
           type: string
-          enum: [likely_clean, lsb_suspected]
+          enum: [likely_clean, lsb_suspected, stego_suspected, inconclusive]
+        media_kind:
+          type: string
+          enum: [lossless_image, jpeg, text]
+        suspected_modes:
+          type: array
+          items:
+            $ref: "#/components/schemas/SuspectedMode"
+        suites:
+          type: array
+          items:
+            $ref: "#/components/schemas/SuiteReport"
+        not_tested:
+          type: array
+          items:
+            $ref: "#/components/schemas/NotTestedMode"
         chi_square:
           $ref: "#/components/schemas/AnalyzeDetectorResult"
         sample_pairs:

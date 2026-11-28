@@ -1,0 +1,65 @@
+\section{Steganalysis}
+\label{sec:detect}
+
+Steganalysis asks whether a carrier is behaving like one that holds a hidden payload. It does not, in this project, recover the payload. Analyze has no password field. A positive result is a suspicion about a method. A negative result is the absence of a vote from the detectors that ran, plus an explicit list of methods that did not run.
+
+The pipeline sniffs the file and chooses one suite. A picture, including PNG, BMP, GIF, and WebP, is decoded to RGB and passed to the spatial detectors. Text, including a pasted URL, is passed to the zero-width counter. A file that is neither a picture nor text is turned away.
+
+\subsection{The spatial detectors}
+
+Five classical tests and one project-specific scan run on a lossless image. Table~\ref{tab:vote} records the part that matters for the verdict: which of them may accuse the file.
+
+\begin{table}[ht]
+\centering
+\caption{Spatial suite and the fusion rule.}
+\label{tab:vote}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{3.5cm}>{\raggedright\arraybackslash}p{8.4cm}@{}}
+\toprule
+Detector & How it affects the verdict \\
+\midrule
+Chi-square & Reported. Does not vote. \\
+Sample pairs & Votes only together with RS, and only when both rates are at least 0.15. \\
+RS analysis & Votes only with sample pairs, on the same 0.15 rule. \\
+Primary sets & Reported. Does not vote. \\
+Sequential WS & May vote alone, for a raster-prefix replacement. \\
+HSTG header scan & May vote alone if the version-1 header is in the opening bits. \\
+Windowed WS & Runs when the prefix tests are quiet and both rates are at least 0.15. A hit votes as a non-prefix placement. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The chi-square test follows the pair-of-values attack~\cite{westfeld}. LSB replacement tends to equalise the counts of values $2k$ and $2k+1$, because a payload bit sends either member of the pair to either value. The implementation walks a growing prefix of the raster, requires a long enough prefix before it will flag, and also requires that the whole-image statistic is not equally extreme. A single hot prefix on a smooth photograph is common. The thresholds in the source are stricter than a textbook $p$-value of 0.95: a prefix probability must be very high, and the global probability must have fallen. The score is shown in the report. Fusion ignores it. The test remains visible so a reader can see the curve without letting it decide.
+
+Sample-pair analysis estimates the length of a random LSB payload from the imbalance of certain pixel pairs~\cite{spa}. Regular/singular analysis partitions small groups of samples into regular and singular sets under a flipping mask and estimates the same kind of length~\cite{fridrichrs}. Each detector has its own internal flag, at an estimated rate of 0.05 for sample pairs and 0.10 for RS. Fusion is stricter than those flags. The pair votes only when both estimates are at least 0.15. The agreement is the evidence. One enthusiastic estimator is not.
+
+Primary sets are a related structural estimator. The source flags them only at an estimated rate of 0.50, and fusion does not let them vote at all. They stay in the JSON so a comparison with the other rates is possible.
+
+Sequential weighted stego is a reimplementation of Ker's estimator for replacement that occupies a prefix of the raster~\cite{kerws}. For a sample $s_i$ and a cover prediction $\hat{c}_i$, the local residual uses the LSB flip $r_i$, which is $+1$ on an odd sample and $-1$ on an even sample. The estimated rate on a mask $w$ has the closed form
+\begin{equation}
+\hat{p}(w) = \frac{2 \sum_i w_i (s_i - \hat{c}_i) r_i}{\sum_i w_i}.
+\end{equation}
+The change rate is about half of that, because a random payload bit matches the existing LSB half the time and leaves the sample alone. The cover prediction is a neighbour average of pair midpoints, so the payload bit itself does not leak into the prediction. The implementation does not recompute the prediction for every candidate mask. Borders use the neighbours that exist. A significant prefix rate accuses a raster-prefix LSB replacement. The source is explicit that this is a statistical suspicion, not a proof that a particular file is hidden.
+
+The HSTG scan reads the opening bits exactly as the spatial embedder writes them, at one, two, and three bits per channel. It looks for the magic, a version byte of 1, a plausible flag, and a ciphertext length at least 44 bytes, which is the minimum AES-GCM blob. A hit means this application's version-1 wrapper sits at the start of the raster. It does not mean a third-party tool was used, and it misses a random-order embed. It is the detector that still fires when the hidden message is a short sentence. Weighted stego and the pair tests need a long replaced prefix before their rates rise. Fourteen header bytes are enough for the scan, and those fourteen bytes are present even when the rest of the message is a few dozen bytes.
+
+If the header is absent and the prefix weighted-stego test is quiet, but sample pairs and RS both sit at or above 0.15, the pipeline runs a windowed weighted-stego search for a contiguous replaced run that does not start at the first sample. A hit votes, and the placement field says the run is not a raster prefix. That is the path aimed at a payload parked away from the origin. It is not a search for the adaptive cost order.
+
+\subsection{Text}
+
+The text detector counts U+200B, U+200C, U+200D, and U+FEFF. Eight or more is suspicious. The score is the count, not a probability. Fewer than eight is treated as a stray mark from a copy between editors. The detector does not try to decode the bits. Decoding would require the password and would belong to the extract path, which Analyze does not call.
+
+\subsection{Fusion}
+
+Each detector returns a record: an identifier, a decision (clean, suspicious, inconclusive, or not applicable), a score, the mode it knows how to talk about, and a flag saying whether it may vote. Fusion walks the records. A voting detector whose decision is suspicious adds its identifier to that mode's evidence list. Placement and numeric estimates are copied when present.
+
+The verdict is \texttt{lsb\_suspected} when spatial LSB was accused, and \texttt{stego\_suspected} when another mode voted, such as the zero-width count. It is \texttt{inconclusive} when a blocking detector returned that state and nobody voted. Otherwise it is \texttt{likely\_clean}.
+
+The response also lists modes that were not tested. Adaptive placement, which prefers busy parts of the picture, is on that list, because these classical tests assume a reading-order prefix. Calling an untested mode clean would be a false clearance. The field exists so the client can show the limit next to the verdict.
+
+Chi-square and primary sets can be internally ``detected'' and still leave the verdict clean, because they do not vote. A consumer of the JSON has to read the fusion verdict and the evidence list, not the raw flag on every detector. The API preserves the raw scores as well, under the older field names, so a screen can show the numbers beside the decision.
+
+\subsection{What a positive header result means}
+
+A header hit says the opening LSBs match this project's version-1 frame. The frame is written in the clear in front of the outer ciphertext, so the hit does not depend on the password and does not reveal the message. It reveals the wrapper. That is the cost of a self-describing length. The benefit is reliable extract of short messages without scanning every possible payload length.
+
+A clean verdict on a PNG is compatible with a random-order embed, with the adaptive embedder, and with a method this suite does not implement. The not-tested list is part of the answer. The suite is matched to the encoder the website runs: sequential one-bit replacement plus a known header. It does not include a rich-model or a neural detector.

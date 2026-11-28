@@ -1,0 +1,34 @@
+\section{Introduction}
+\label{sec:intro}
+
+\subsection{What the system is}
+
+Harpocrates is a steganography system. It hides a message by placing it inside a carrier that already looks ordinary, usually a photograph. A password then locks the meaning of that message. The photograph can be shared in the normal way. Someone who opens it in an image viewer sees the picture. Someone who brings the same file back to Harpocrates, with the password, gets the original bytes.
+
+The software is organised as one pipeline, not as a set of unrelated tools. Every successful hide walks the same stages: read the cover, check that the payload fits, build one container, seal that container, write it into the carrier, and report how the carrier changed. Extraction walks those stages backwards. Analysis sits beside extraction. It looks at a file and says whether a hiding method seems to be present. It stops there.
+
+A person using the application does three things, and each one is a pass through that pipeline. On Encode they supply a cover image, a message or a file, a password, and a preset. The application returns a PNG. On Decode they supply that file and the same password, and the original bytes come back, with the file name when the payload was a file. On Analyze they supply an image or some text and receive a verdict. There is no account. The service answers the request and does not keep the upload.
+
+\subsection{Objectives}
+
+The project is built around five objectives.
+
+\begin{enumerate}
+\item Hide a text message, a text file, or an image inside a cover image, and recover those exact bytes later.
+\item Protect the hidden bytes with a password-derived key, an authenticated cipher, and a digest of the original payload.
+\item Keep the browser and the server on one container format, so a file written on one side can be read on the other.
+\item Estimate whether a chosen payload fits the cover before any bits are written, and stop cleanly when it does not.
+\item Test the finished file with detectors matched to the methods the pipeline uses, and say which methods were outside that test.
+\end{enumerate}
+
+The same container also covers a sound file, a URL, and a line of text. Those carriers change only the last writing step. The picture the website writes stays a lossless PNG.
+
+\subsection{What a cover can be}
+
+The path takes an image: PNG, BMP, JPEG, WebP, or GIF. Each file is decoded to ordinary red, green, and blue samples. The pipeline then writes one least-significant bit of each colour sample and saves a PNG. PNG is the whole point of this path. It stores those samples exactly, so a direct copy of the file still holds the hidden bits.
+
+There is one setting for that write: lossless. One bit per channel, a PNG at the end, and an extract that expects those same samples. Section~\ref{sec:image} describes the write. Section~\ref{sec:limits} records the practical boundary: the PNG has to travel as a PNG.
+
+\subsection{How the report is arranged}
+
+Section~\ref{sec:phases} walks one payload through the pipeline and back out. Section~\ref{sec:stack} names the languages and libraries on that path. Section~\ref{sec:crypto} explains the password, the cipher, the two checks, and the container they protect. Section~\ref{sec:image} is the image writing stage. Section~\ref{sec:engines} is the same pipeline on other carriers. Section~\ref{sec:detect} is the analysis stage. Section~\ref{sec:app} maps the screens onto the service. Section~\ref{sec:eval} reports the quality measures. Section~\ref{sec:limits} closes with the boundaries of the design.

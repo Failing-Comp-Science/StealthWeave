@@ -1,0 +1,71 @@
+\section{The handoff away from pure LSB}
+\label{sec:handoff}
+
+\subsection{The address was the leak}
+
+By the time edge-adaptive matching was published, the local modification had already become a small problem and the address had become the large one. A one-level step is cheap. A one-level step in a region whose natural variation is zero is a confession. Pseudorandom addressing, the classical key, sprinkles confessions into the sky in proportion to how much sky the picture contains. Luo, Huang, and Huang stop writing when the difference is small, which is a hard version of the same thought \cite{luo2010}. The thought has a soft version, and the soft version is what the laboratories switched to.
+
+Call each pixel $i$ a possible place to apply a change of $+1$ or $-1$, and assign it a cost $\rho_i$ for making that change. A payload of $m$ bits has to be embedded. The sender wants the probability of changing each pixel to be high where $\rho_i$ is low and near zero where $\rho_i$ is high, and wants the whole pattern of changes to carry the message so the receiver can get it back without the cover. This is a different design conversation from Equation~\eqref{eq:replace}. Nobody is overwriting a designated bit plane. The parity of the pixel may still end up equal to some coded bit, which is why a glance at the bit plane can fool a reader into thinking the method is still LSB matching. The bits in that plane are a codeword, not the message, and the positions were chosen by the costs.
+
+Kombrink, Geradts, and Worring note that older, simpler embedders remain more common in practice than the newer adaptive ones, even though the newer ones are the ones with room to improve \cite{kombrink2024}. That gap between the paper that gets implemented and the paper that gets cited as the state of the art is the reason this chapter sits in an LSB survey at all. A product that ships replacement is not failing to read Luo and Huang. It is choosing a container. A paper that ships replacement and calls it competitive with a cost-based embedder is failing the comparison.
+
+\subsection{Syndrome-trellis codes}
+
+Filler, Judas, and Fridrich gave the field the practical encoder for additive costs \cite{filler2011}. The receiver and the sender share a code. The payload is the syndrome of a binary vector derived from the pixel parities, in the usual syndrome-coding setup. Among the vectors that produce the right syndrome, the sender wants one close to the cover parities, where closeness is measured by the sum of the costs of the positions that differ. A trellis represents the code so that a Viterbi-style pass can find a minimizing path. The construction is called a syndrome-trellis code.
+
+Two consequences matter for anyone coming from LSB.
+
+The first is efficiency. Plain replacement at one bit per pixel changes about half the visited pixels to carry one bit each, so the embedding efficiency sits near two bits per change. A code can do better when the payload is a small fraction of the number of pixels, because most parities are already a codeword for some nearby message and only a sparse set of changes is required. LSB matching revisited was an early, tiny version of the same hunger, two bits for often one change, on a block of size two \cite{mielikainen2006}. Syndrome-trellis codes are what that hunger looks like when the block is the whole image and the costs are allowed to vary.
+
+The second consequence is the separation of concerns. The code does not know why a pixel is expensive. The cost function does not know how to build a syndrome. A paper can improve the costs and keep the code, which is exactly how the next few years of spatial steganography were organized. Criticizing an LSB variant for low capacity and criticizing a syndrome-coded embedder for complexity are both coherent. Pretending they are the same algorithm with different branding is not.
+
+The receiver still does not need the cover. The receiver needs the key that rebuilds the code and the costs only insofar as the extraction rule uses them. For the standard additive syndrome setup, extraction is a parity check on the received parities. Placement is the sender's private optimization. That split is why a warden who merely reads the bit plane in raster order gets noise, and a warden who knows the cost function can put weight on the pixels the sender preferred. Selection-channel-aware detectors, which the APSIPA survey treats as a turning point in the detection story, are the warden learning to use that preference \cite{luo2024survey}.
+
+\subsection{Directional costs, a universal relative distortion, and a spread low cost}
+
+Three cost functions are enough to see what ``adaptive'' came to mean after the hard threshold.
+
+Holub and Fridrich design the distortion of WOW from directional filters \cite{holub2012}. A pixel that is easy to predict in some direction, because a filter responds strongly there, is a pixel whose change will be easy to notice in the residual of that filter. Those pixels get high cost. A pixel that no direction predicts well gets low cost. The idea is aimed straight at the rich models of the period, which were themselves banks of residuals. If the detector looks at residuals, the embedder should refuse to leave a clean residual. WOW is often described as an answer to the first generation of highly undetectable spatial embedding. For this survey the pedigree is the edge rule. Luo, Huang, and Huang had a binary version: eligible or not, based on one difference \cite{luo2010}. WOW has a real-valued version based on a bank of directions, and it has no published cut at which a difference histogram can grow a spike.
+
+UNIWARD takes the same instinct into a definition that can be copied into other domains \cite{holub2014}. Holub, Fridrich, and Denemark measure distortion as a relative change in a wavelet directional filter bank. A change that is large compared with the cover's own wavelet coefficient in that direction is expensive. A change that drowns in a coefficient the cover already had is cheap. Because the definition is a sum of relative changes, the same recipe produces a spatial embedder and a JPEG embedder. The JPEG case is outside the LSB story except as a warning. Once the cover is stored as quantized DCT coefficients, the parity of a decoded pixel is a terrible place to write, and the serious methods write in the coefficients instead. A survey of LSB that mentions UNIWARD only to borrow the word ``adaptive'' should also borrow that warning.
+
+HILL, the cost of Li, Wang, Huang, and Li, is the third step, and it is a criticism of the first two as well as of LSB \cite{li2014}. A high-pass filter finds unpredictable pixels. A low-pass filter then spreads those low costs into a neighborhood, so the cheap pixels form clusters rather than isolated points, and a second smoothing keeps the very expensive pixels from sitting inside a cheap texture like raisins. The experimental claim is a gain, under rich-model detection, over the preceding cost functions, because isolated cheap pixels and abrupt cost edges were themselves traces. Clustering the changes where the texture can hold a cluster is the soft descendant of ``only write on edges,'' with the histogram spike designed out.
+
+None of these three papers is an LSB paper. All three explain why a new LSB threshold rule has a high bar. The bar is not a higher peak signal to noise ratio. The bar is a lower detection error against a detector that is allowed to know the placement idea, on a shared image set, at a stated payload. HILL's own evaluation is the template: compare with named predecessors, on the distortion-minimizing setup, against the steganalysis of that year \cite{li2014}. An LSB paper that compares only with sequential replacement has chosen the predecessor that makes every later idea look enormous.
+
+\subsection{What of the LSB habit survives inside the new methods}
+
+Three habits survived, and they are worth listing so the word LSB does not get used as an insult or as a brand.
+
+The modification is still usually $\pm 1$ on an integer sample. Larger changes are legal in some cost models and rare in the spatial ones above, because a change of two costs more and buys little for a binary syndrome. A warden's residual, cover prediction minus the received pixel, is therefore still a field of mostly zeros and ones. Amplitude will not separate HILL from matching. Placement will.
+
+The receiver still ends up reading parities, or a linear function of parities. Anyone who extracts by taking the least significant bit plane is performing the first half of the real extractor and stopping before the syndrome. The bit plane of a syndrome-coded image looks random for the same reason the bit plane of a keyed matching image looks random. Randomness of the plane is not a test.
+
+The failure modes that come from the channel survived intact. JPEG quantization, a resize, a crop, a colorspace conversion, and a social-network recompress all destroy a one-level spatial pattern. Cost functions do not buy robustness. They buy a quieter pattern on a bit-exact path. Authors who want a mark to survive transcoding are in the watermarking literature, and the honest ones say so. The APSIPA survey is explicit that moving laboratory steganography into practical channels is an open problem of its own, separate from the invention of another cost \cite{luo2024survey}.
+
+\subsection{A timeline, drawn so the names sit in order}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[x=0.98cm,y=1cm]
+  \draw[->] (0,0) -- (14.2,0);
+  \foreach \x/\yr in {0.4/1999, 2.6/2001, 4.6/2004, 6.6/2006, 8.6/2010, 10.6/2012, 12.6/2014}{
+    \draw (\x,0.06) -- (\x,-0.06) node[below] {\scriptsize \yr};
+  }
+  \node[above, align=center] at (0.4,0.15) {\scriptsize chi-square};
+  \node[above, align=center] at (2.6,0.15) {\scriptsize RS};
+  \node[above, align=center] at (4.6,0.15) {\scriptsize weighted\\ \scriptsize stego};
+  \node[above, align=center] at (6.6,0.55) {\scriptsize paired\\ \scriptsize matching};
+  \node[above, align=center] at (8.6,0.15) {\scriptsize edge\\ \scriptsize matching};
+  \node[above, align=center] at (10.6,0.55) {\scriptsize costs and\\ \scriptsize rich models};
+  \node[above, align=center] at (12.6,0.15) {\scriptsize HILL};
+\end{tikzpicture}
+\caption{A coarse order of arrival. Dates are publication years of the papers used in this survey, not the year each idea was first spoken aloud. Detection of replacement and the invention of matching-style embedding overlap in time. The cost-based methods arrive after both.}
+\label{fig:timeline}
+\end{figure}
+
+Figure~\ref{fig:timeline} is a sketch, and it is drawn to prevent a particular confusion. Matching is not a reaction to deep networks. Deep networks are a reaction to a field that had already left replacement behind. The chi-square test and RS analysis sit at the start of the decade in which replacement was measured carefully \cite{westfeld2000,fridrich2001}. Weighted stego and the structural framework close that measurement \cite{fridrich2004ws,ker2005struct}. Paired matching is contemporary with the first strong matching detectors, not with convolutional networks \cite{mielikainen2006,ker2005match}. Edge matching sits just before the cost functions \cite{luo2010,holub2012,li2014}. A 2025 paper that presents a hard edge threshold as a new security idea is replaying 2010. It may still be a good engineering paper. It should be priced as one.
+
+\subsection{The benchmark that froze the comparison}
+
+Bas, Filler, and Pevný built BOSSBase so that this comparison could be shared \cite{bas2011}. Ten thousand grayscale images, $512 \times 512$, from a handful of cameras, processed into a common size, became the set on which costs, codes, and rich models were tuned. The gift was reproducibility. The debt, discussed in Chapter~\ref{sec:data}, is that a method and a detector can overfit one processing pipeline and then travel badly. For the handoff chapter the relevant fact is narrower. Once BOSSBase existed, an LSB paper that reported six favorite photographs and a similarity score was no longer speaking the same dialect as the papers it hoped to join. The dialect requires a payload in bits per pixel, a named detector, and an image set large enough that one blue sky cannot dominate the average.

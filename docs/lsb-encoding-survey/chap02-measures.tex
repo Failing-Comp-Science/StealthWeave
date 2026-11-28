@@ -1,0 +1,89 @@
+\section{What a paper is actually measuring}
+\label{sec:measures}
+
+\subsection{Payload is not the fraction of pixels that moved}
+
+An LSB paper that says ``the embedding rate is $0.4$'' can mean three different things, and the detectors care which one it is.
+
+The payload rate, often written in bits per pixel, is the number of message bits divided by the number of cover pixels. A grayscale image with $512 \times 512$ pixels has $262{,}144$ pixels. A payload of $0.1$ bits per pixel is about $26{,}000$ bits, a few kilobytes, which is enough for a short text and not enough for a raw secret image unless the secret is tiny or compressed. On a color image the same phrase is ambiguous until the author says whether the denominator is pixels or samples. Three channels give three parities per pixel. A rate of one bit per channel is three bits per pixel, and a paper that compares itself with a grayscale figure without saying so has tripled the boast.
+
+The change rate is the fraction of samples whose values differ from the cover. Under replacement with a random message, about half the selected samples already have the right parity, so they do not move. If the sender visits a fraction $\alpha$ of the pixels and writes one random bit into each, the change rate is about $\alpha/2$. A full one bit per pixel, $\alpha = 1$, changes about half the pixels, each by one gray level. Matching has the same rough change rate for a random message, because the decision to step still happens only when the parity is wrong. What changes is the menu of steps, not the number of times a step is required.
+
+Paired matching, discussed with Mielikainen's construction in the next chapter, is interesting precisely because it breaks that rough equality \cite{mielikainen2006}. Two message bits are carried by a pair of pixels, and the sender arranges the arithmetic so that one step often suffices for both bits. The payload rate can stay near one bit per pixel while the change rate falls. Any comparison that holds payload fixed and ignores changes, or holds changes fixed and ignores payload, will rank that construction wrongly. Embedding efficiency, the number of message bits per change, is the quantity that makes the ranking honest. Cruder LSB papers rarely print it. They print capacity in bytes and a similarity score, and they leave the reader to guess how many pixels paid for the bytes.
+
+There is a third rate that only some detectors estimate. The embedding rate along a scan, as a function of position, matters when the sender writes a prefix and then stops. A single number for the whole image then averages a used region with an unused one. Weighted stego was derived for scattered positions \cite{fridrich2004ws}. A sequential write needs a hypothesis that says the changes, if they exist, occupy a prefix. Using the scattered estimator unchanged on a prefix embedding dilutes the signal with a long tail of untouched pixels. The estimate comes back small, and a careless reader thinks the detector failed. The detector answered a question nobody asked.
+
+\subsection{The fifty-one decibel identity}
+
+Peak signal to noise ratio is the number LSB papers lead with, so it is worth deriving once and then refusing to be surprised by it.
+
+Take an 8-bit grayscale cover. The sender replaces the least significant bit with a message bit that is independent of the cover and fair. With probability one half the parity was already right and the error is zero. With probability one half the pixel moves by one and the squared error is one. The mean squared error is therefore $1/2$. The peak signal to noise ratio against a peak of $255$ is
+\begin{equation}
+\label{eq:psnr}
+\mathrm{PSNR}
+  = 10 \log_{10} \frac{255^{2}}{\mathrm{MSE}}
+  = 10 \log_{10} \frac{65025}{1/2}
+  \approx 51.14~\mathrm{dB}.
+\end{equation}
+That is the entire visual-quality result of classical one-bit replacement at a payload of one bit per pixel. A paper that measures $51$ decibels in this setting has checked its implementation. It has not discovered a property of a new algorithm.
+
+The same arithmetic scales with the fraction of pixels visited, as long as each visit writes one random bit and the errors stay at zero or one. If only a fraction $\alpha$ of pixels are used, the mean squared error is about $\alpha/2$, and
+\begin{equation}
+\label{eq:psnr-alpha}
+\mathrm{PSNR}
+  \approx 10 \log_{10} \frac{65025}{\alpha/2}
+  = 51.14 - 10\log_{10}\alpha
+  \quad\text{in decibels, with }\alpha\le 1.
+\end{equation}
+At $\alpha = 0.1$ the formula gives about $61.1$ decibels. At $\alpha = 0.2$ it gives about $58.1$. At $\alpha = 0.4$ it gives about $55.1$. These are not targets an algorithm can beat while it is still, on average, making one-level changes at that rate. They are the rate, rewritten in decibels. Beating them requires fewer changes per message bit, as paired matching tries to do, or a change of zero on more pixels than the parity constraint allows, which means the payload was smaller than advertised.
+
+Several bit planes break the one-level assumption, and the mean squared error jumps. Let the $k$ lowest bits of a pixel be replaced by an independent uniform $k$-bit string. The old residue and the new residue are independent and uniform on $\{0, 1, \ldots, 2^{k}-1\}$. The variance of one such residue is $(4^{k}-1)/12$, and the mean squared difference of two independent copies is twice that,
+\begin{equation}
+\label{eq:mse-k}
+\mathrm{MSE}(k) = \frac{4^{k}-1}{6}.
+\end{equation}
+For $k = 1$ this is $1/2$, in agreement with the earlier case. For $k = 2$ it is $2.5$, and the peak signal to noise ratio falls to about $44.2$ decibels. For $k = 3$ the mean squared error is $10.5$ and the ratio is about $37.9$ decibels. For $k = 4$ the mean squared error is $42.5$ and the ratio is about $31.8$ decibels. A four-bit replacement at full rate is no longer a method one describes as invisible on a smooth face or a flat wall. It can still look acceptable on a busy texture, which is why adaptive bit depth and edge rules keep being proposed, and why a single full-image ratio hides the places where the method is actually loud.
+
+Structural similarity and mean absolute error move with the same cause. They are gentler on a change that is spatially arranged like image content, and they are still similarity scores. None of them is a detection probability. Aslam and coauthors, in a systematic review of LSB image papers from 2016 to 2020, treat improved peak signal to noise ratio and mean squared error as the evidence that image steganography got better \cite{aslam2022}. The arithmetic above says that movement in those two numbers is, for this family, mostly movement in payload and in bit depth. A review that ranks papers by them will prefer light payloads and one-bit writes, which is a preference about the experiment, not a finding about secrecy.
+
+\subsection{A full HD frame and a short document}
+
+The decibel identity is easier to trust when it is attached to a file a person might actually send. Take a $1920 \times 1080$ screenshot, three channels, so $1920 \times 1080 \times 3 = 6{,}220{,}800$ samples. One parity per sample is $6{,}220{,}800$ bits, about $759$ kilobytes, if the sender is willing to visit every sample. A short document of $100$ kilobytes is $819{,}200$ bits. Spread over that screenshot, the payload rate is
+\[
+\alpha = \frac{819200}{6220800} \approx 0.132
+\]
+bits per sample. Under random one-bit replacement only about half of the visited samples change, so the change rate is about $0.066$, and the mean squared error is about $0.066$ gray levels squared because each change contributes $1$ and each non-change contributes $0$. Equation~\eqref{eq:psnr} then gives
+\[
+\mathrm{PSNR} \approx 10\log_{10}\frac{65025}{0.066} \approx 59.9~\mathrm{dB}.
+\]
+Sixty decibels, in this setting, means ``a hundred-kilobyte file in a screenshot,'' not ``a new embedding algorithm.'' A detector that estimates a replacement rate near $0.13$ on this image has found the document. A similarity table that prints $60$ decibels has found the arithmetic.
+
+The same screenshot also shows why color order and the word ``pixel'' keep causing false comparisons. If a paper quotes $0.13$ bits per pixel and means one bit per color pixel, the payload is a third of the figure above and the document no longer fits. If it means one bit per sample, the document fits and the rate is the one just computed. Chapter~\ref{sec:data} will insist that the denominator be printed because this is the entire disagreement, and it is not a scientific disagreement. It is a missing noun.
+
+A second numerical check is worth doing before anyone celebrates a low change rate. Paired matching tries to carry two bits with one step. If it succeeded perfectly, the hundred-kilobyte document would move about $0.066$ of samples under plain replacement and fewer under the pair rule, and the peak signal to noise ratio would rise by the factor the change rate fell. Mielikainen's construction does not hit the perfect ratio on every pair, because some message combinations still need two steps, and the endpoints of the gray scale still refuse one of the directions \cite{mielikainen2006}. The right reading of a similarity gain in that paper is ``fewer steps,'' which the construction was designed to produce. The wrong reading is ``the warden's error doubled,'' which the construction does not even measure.
+
+\subsection{Imperceptibility, security, and robustness}
+
+Tran, Zepernick, and Chu are right to refuse a single score \cite{tran2022}. The five-way split is worth keeping in front of the reader while the later chapters get technical.
+
+Imperceptibility asks whether a person, or a simple similarity formula standing in for a person, can tell the stego object from the cover by looking or listening. LSB methods win this argument cheaply at one bit per sample. The human visual system is a bad parity checker. Security, in the steganographic sense fixed by the prisoner problem, asks whether the warden's best test can tell the stego object from an innocent cover drawn from the same source \cite{simmons1984}. That test is allowed to be a histogram, a rich model, or a network. It is not required to be a person. A method can be imperceptible and insecure. Classical replacement is the example.
+
+Robustness asks whether the message survives an operation that is not trying to read it. LSB loses this argument cheaply too. Clear the lowest bit plane, save as JPEG at an ordinary quality factor, or resample the image, and the parity string is gone. Detectability is the warden's true-positive and false-positive behavior at a chosen payload. Authors sometimes use ``security'' for a cocktail of all five, and then a high similarity score is asked to stand for the cocktail. This survey uses security for undetectability under a stated test, and it uses the other words for the other jobs.
+
+There is a smaller trap inside imperceptibility itself. A similarity score is computed between the cover and the stego object. The warden in the usual laboratory model does not have the cover. He has the object that arrived, and he has a belief about what untouched images from that camera look like. A score that requires the cover answers a question the warden cannot ask, unless he is doing a targeted comparison because he seized both files. Cover-available tests are allowed in watermarking benchmarks. In steganalysis they are a different, easier problem, and a paper should say when it has switched.
+
+\subsection{How to read a detection number}
+
+Detection papers report accuracy, equal-error rate, missed-detection probability at a fixed false-alarm rate, or area under a receiver operating curve. These are not interchangeable, and a single accuracy pooled across algorithms is the least informative of them.
+
+Accuracy depends on the base rate. If the test set is half covers and half stego images, accuracy is a convenient summary. If the test set is a mail spool in which one image in a thousand is stego, the same miss rate and false-alarm rate produce a very different day for the person who has to open the alarms. Laboratory papers almost always use a balanced set. Their accuracy is a balanced accuracy. Quoting it as a field performance is a change of subject.
+
+Area under the curve near one half means the score does not separate the two classes in that experiment. It does not mean the embedder is secure against every detector. A network trained to spot one adaptive JPEG method, then pointed at a spatial multi-bit LSB method it never saw, can sit near one half because the features it relies on are in the wrong place. That is a mismatch result. It becomes a security result only when the detector is allowed to train on the embedder under test, or when the paper shows transfer from a declared training set and calls the transfer by its name.
+
+The classical structural detectors complicate the vocabulary further, because many of them do not output a class label. They output an estimated payload length \cite{fridrich2001,dumitrescu2003,fridrich2004ws}. A length near zero is evidence for the cover. A length near the true rate is evidence for that kind of embedding. Ker spent considerable effort on the question of how to turn a length estimate into a reliable yes or no, and on how badly the estimate behaves when the cover assumption is wrong \cite{ker2004,ker2005struct}. A paper that says ``RS analysis failed'' because the estimated rate was nonsense may be looking at matching, at a multi-bit write, or at an image whose histogram never satisfied the cover model. Those three failures are different facts. Chapter~\ref{sec:detect} keeps them apart.
+
+\subsection{A note on keys}
+
+A secret key can choose a permutation of pixel addresses, a generator for matching directions, or a threshold. Against a warden who does not have the key, a permutation stops a naive reader from pulling the message off the first kilobyte of the bit plane. It does not restore the pair-of-values histogram. The structural tests that estimate length do not need the permutation. They need the changed samples to be scattered through the region they examine, or they need a model of how the changes are grouped. Ker’s improved grayscale study makes this operational: once replacement has happened, the trace used by the better detectors is a property of the multiset of pixel pairs, and a secret order of writing does not put the pairs back \cite{ker2004}.
+
+Encryption of the payload is in the same category. A cipher makes the message bits look random, which is what the embedding analysis usually assumed anyway. It denies the warden the plaintext. It does not deny the warden the fact of a random parity string that is too well mixed inside each pair of gray levels. If a format header is written in the clear before the ciphertext, the header is a conventional string sitting in the parities, and a search for that string does not even need a statistical test. Chapter~\ref{sec:practice} returns to that case, because it is how a careful container still announces itself.

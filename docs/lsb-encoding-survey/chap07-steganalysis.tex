@@ -1,0 +1,175 @@
+\section{Steganalysis of LSB embedding}
+\label{sec:detect}
+
+Detection is the long chapter because it is the part of the LSB story with theorems, estimators, and a real notion of progress. Embedding papers often differ by a scheduler. Detection papers differ by what they assume about a cover, and those assumptions can be written down, violated on purpose, and measured. The chapter walks the replacement estimators first, then the tools that exist because matching broke them, then the feature machines and the networks. A reader who wants only a shopping list can use Table~\ref{tab:detectors} and skip to the caveats under it. The caveats are the reason the table has a column called ``wrong question.''
+
+\subsection{Pairs of values}
+
+Westfeld and Pfitzmann attack the closed pair directly \cite{westfeld2000}. Fix an even level $2k$ and its odd neighbor $2k+1$. Let $n_0$ be the count of pixels at $2k$ and $n_1$ the count at $2k+1$. Replacement with a random message that eventually touches every pixel in the pair will, in expectation, split the sum $n_0+n_1$ equally, because each pixel's low bit is replaced by a fair coin. A natural image does not split every pair equally. Smooth gradients, sensor response, and the way cameras map light into integers all leave $n_0$ and $n_1$ lopsided in a lot of pairs. After a heavy replacement, the lopsidedness is gone and the histogram looks too fair.
+
+A chi-square statistic compares the observed pair $(n_0, n_1)$ with the fair split $((n_0+n_1)/2,\ (n_0+n_1)/2)$, and it sums that disagreement over the pairs that contain enough pixels to matter. Under the hypothesis that the low bits are a random replacement, the statistic has a known distribution, so the test returns a probability rather than a vibe. Westfeld and Pfitzmann also noticed the sequential case, which is the case that made the attack famous outside the laboratory. If the sender writes from the start of the file and stops when the message ends, the chi-square looks decisive on a prefix and collapses toward the cover's ordinary unfairness after the message stops. Watching the probability as the prefix grows estimates the length. The attack is aimed at systems that embed a pseudorandom-looking bitstream by replacement, including the early JPEG-coefficient versions that share the pair structure even though they are not spatial LSB.
+
+The limitations are as important as the success, and they are why the next papers exist. A short message scattered over a large image changes only a small fraction of each pair. The fairness is then a slight lean, and the chi-square, which is a coarse instrument, often fails to rise. Pairs that were almost equal in the cover can look like embedding. Pairs that were empty do nothing. Color images and grayscale images do not yield the same power, because the number of populated bins differs. The test wants the message bits to be random. A message that is a long run of zeros does not flatten the histogram in the same way, which is one of the few places where encrypting the payload changes the detector's job, by making the bits look like the random case the test assumes. Ker’s later measurements on grayscale images show a family of structural tests pulling away from this first-generation statistic once the payload is small or the cover is a clean scan \cite{ker2004}. Chi-square remains the right story for a sequential, heavy, random replacement, and for teaching. It is the wrong instrument to quote as ``LSB is detectable'' against a modern scattered embedder at a fraction of a bit per pixel, and it is the wrong instrument to quote as ``LSB is undetectable'' when it returns nothing on a matching image.
+
+\subsection{A two-pair sketch of the same test}
+
+The direction of the statistic surprises people the first time, so a toy patch is worth computing by hand. This patch is an illustration of the arithmetic. It is not a table from Westfeld and Pfitzmann.
+
+Suppose a cover region has two occupied pairs. Levels $100$ and $101$ contain $48$ and $12$ pixels. Levels $200$ and $201$ contain $5$ and $35$ pixels. A full random replacement would be expected to split each pair in half, because the sum of a pair is conserved and a fair message bit sends each member to either bin with equal probability. The expected even-bin counts are $30$ and $20$. Using the form of the statistic that scores the even bin of each pair against that expectation,
+\begin{align*}
+\frac{(48-30)^{2}}{30} + \frac{(5-20)^{2}}{20}
+  &= \frac{324}{30} + \frac{225}{20} \\
+  &= 10.8 + 11.25 = 22.05.
+\end{align*}
+The cover is lopsided, and the statistic is large. Now suppose a replacement has done its job and the bins have landed on the means, $30$ with $30$, and $20$ with $20$. Every term is zero. The embedded image fits the ``these low bits are a fair coin'' hypothesis better than the cover did. Westfeld and Pfitzmann read a small statistic, held over a prefix of the scan and lost when the prefix grows past the message, as evidence of replacement \cite{westfeld2000}. A large statistic is what an ordinary photograph often looks like. Searching for a large statistic, as if embedding were a stain that adds roughness, runs the test backwards and clears the guilty files.
+
+The sketch also shows the short-message problem without any new theory. If the sender touched only a tenth of the pixels, the counts would move a tenth of the way from $(48,12)$ toward $(30,30)$, not all the way. The statistic would fall a little and would still look like a cover to a coarse threshold. That is why chi-square is the right lecture for a sequential file that is mostly payload, and why sample pairs and weighted stego exist for the scattered, lighter case. The toy numbers are here so the later estimators are read as refinements of a direction, not as a different phenomenon.
+
+\subsection{Regular groups and singular groups}
+
+Fridrich, Goljan, and Du replace the histogram fairness test with a smoothness test, and the resulting estimator is the one most often named in practical tools \cite{fridrich2001}. Partition the image into small groups of pixels, typically a $2 \times 2$ block. Define a discrimination function that is large when the group is rough and small when the group is smooth. The sum of absolute differences along the group is the usual choice. A flipping mask says which pixels in the group have their least significant bits inverted. Apply the mask. If the group becomes rougher, call it regular. If it becomes smoother, call it singular. If nothing changes, call it unusable. Do this again with the opposite mask, the one that flips in the other phase.
+
+On a cover, the two masks see roughly the same fraction of regular groups. The image has no reason to prefer one phase of the checkerboard. Replacement destroys that indifference in a way that can be written as a curve. Flipping a low bit that was already a message bit, and flipping one that was not, changes the smoothness statistics at different rates, and those rates are functions of the fraction of pixels that carry a random replacement. Fridrich, Goljan, and Du derive the curves, observe that they are well approximated by a low-degree polynomial, and solve for the embedding fraction that best explains the regular and singular counts in the image under examination. The output is a length, not a yes or a no. A length near zero supports the cover hypothesis. A length near the true payload supports the replacement hypothesis. The method works on grayscale and on color, which mattered in 2001 because a number of public tools wrote into color bit planes and the chi-square test was awkward there.
+
+The cover assumption is the joint of the method. The derivation needs the two masks to have been balanced before embedding. Images that already fail that balance, some scans, some saturated graphics, some heavily processed thumbnails, produce a length estimate that is nonsense on a cover. The estimate can come out negative, which is the estimator's way of saying the cover was more unbalanced than the model allows. A negative length is not a negative payload. It is a model violation. Ker’s study of when pairs analysis and RS analysis actually answer the classification question, as opposed to producing a number with a large variance, is the right companion to the original RS paper \cite{ker2004}. On grayscale images the original discrimination setup can be tuned, and the tuning changes the error. Quoting RS as if it had one accuracy for all images is the mistake the 2004 study exists to stop.
+
+There is also a scope limit that later LSB papers walk into on purpose. RS estimates one-bit replacement. Matching, which steps both directions, does not trace the same regular-singular curves. Multi-bit replacement traces a different family. An adaptive rule that never touches smooth groups changes the discrimination function's raw material, because the groups RS hoped were smooth were exactly the groups the embedder refused. In all three cases a wild RS estimate means ``this is not the embedding RS solves,'' which a careful analyst can use, and which a paper cannot honestly translate into ``the detector was fooled.''
+
+\subsection{Sample pairs}
+
+Dumitrescu, Wu, and Wang build the replacement estimator that is easiest to trust when one wants a derivation rather than a fitted curve \cite{dumitrescu2003}. Consider adjacent pixels as ordered pairs. Classify the pairs by the relationship of their values: whether they are equal, whether they form a unit pair $(2k, 2k+1)$ in either order, whether their difference is positive or negative, and how far apart they sit. Replacement of low bits moves a pair from one class to another only in certain directions, and the probability of each move is a simple function of the fraction $\beta$ of low bits that have been replaced by random message bits.
+
+The trace of those moves is a linear relation among the class counts. A cover assumption closes it. The assumption is a symmetry: a natural image is about as likely to show a given difference as to show the reversed difference, at the scales the pairs occupy. Under that symmetry the observed class counts determine $\beta$. The paper also shows that the RS method, restricted to pairs rather than to larger groups, has its key experimental observations explained by the same multiset arithmetic. Sample-pair analysis is therefore both a detector and an explanation of the detector people were already running.
+
+The practical reputation of sample pairs is that they are sensitive on clean images at modest rates, and that they estimate a length a forensic report can show. The practical failure mode is the symmetry assumption. A cover with a strong gradient, a shifted sensor, or a previous JPEG quantization can prefer one direction of difference. The estimate then moves even when no payload is present. Dumitrescu, Wu, and Wang are explicit that the estimator's algebra is exact under the model and that the model is an assumption about covers \cite{dumitrescu2003}. Later arguments about ``primary sets'' and other trace multisets are variations on this theme: choose a partition of pairs or tuples, write the transition matrix of replacement, assume a symmetry that fixes the cover state, invert for the rate. Ker's general framework is the place those variations get one notation \cite{ker2005struct}.
+
+\subsection{One structural frame}
+
+Ker proposes that the structural detectors are one detector with different choices of pixel group \cite{ker2005struct}. Form a vector of macroscopic counts, one coordinate for each type of group the analyst cares about. Replacement at rate $p$ transforms that vector by a known polynomial map, because each pixel in the group is modified independently with a probability determined by $p$, and the group type after modification is a deterministic function of which subset was flipped. The analyst does not observe the cover vector. The analyst observes the stego vector. The trick is to hypothesize a rate, push the observed vector backward through the polynomial, and ask whether the implied cover vector looks like a cover. The cover model is a set of symmetries, or a small set of linear constraints the cover vector should nearly satisfy. The rate that produces an implied cover closest to the model is the estimate.
+
+This framing pays several debts at once. Sample pairs, RS, and the least-squares variants all appear as choices of group and choices of which function of the backward-pushed vector to set to zero. The RS quadratic is what falls out when the group and the mask are chosen so that higher-degree terms cancel. Larger groups, including groups of three pixels, which are the ``triples'' analyses in this line of work, give a higher-degree polynomial and more symmetries the analyst may assume. Some symmetries detect replacement. Some symmetries are true of covers and useless for detection because embedding preserves them too. Ker’s point is that the art is the choice of a symmetry that embedding breaks and nature mostly honors.
+
+The framework also explains a diminishing return that should calm a certain kind of LSB arms race. Once the pair and quadruple structure of one-bit replacement is exploited by a well-chosen symmetry, a more elaborate group buys a more elaborate inversion and a modest change in error. The information was in the parity-flip structure all along. Spending it carefully matters. Inventing a fifteenth histogram of the same flip does not, unless the new histogram encodes a cover symmetry the old ones missed. For the embedding side the message is sharper. There is no tweak of the message bits, the key schedule, or the substitution matrix that restores a symmetry replacement has broken, short of stopping the replacement. Matching is the tweak that changes the transition matrix itself. It is the point at which this whole framework, by Ker's own concluding observation on the structural program, ceases to apply \cite{ker2005struct}.
+
+Ker’s 2004 grayscale study sits just upstream of the framework and answers a more operational question \cite{ker2004}. RS and pairs analysis had been published with encouraging plots. On grayscale covers, with careful statistical evaluation of the length estimate as a classifier, the reliability depends on the image source and on the payload more sharply than a single demonstration image suggests. Improved masks and improved combinations help. They help inside the structural family. They do not reach matching. A forensic tool that stacks chi-square, sample pairs, and RS is a stack of correlated structural tests. Agreement among them is comforting and it is not three independent witnesses. Disagreement is often the cover assumption failing in one partition and holding in another.
+
+\subsection{Weighted stego}
+
+Structural inversion is elegant and brittle when the cover symmetry is wrong. Fridrich and Goljan take a more estimation-theoretic route \cite{fridrich2004ws}. Suppose a fraction of pixels, chosen at random positions, have had their low bits replaced. For each pixel the analyst can form a guess of the cover value. The simplest guess uses the parity structure: the cover was either the stego pixel or the stego pixel with the low bit flipped, and a local model can say which is more plausible, or can weight them. The weighted stego image is the image of those guesses. The distance between the received image and the weighted reconstruction, summed and normalized in the way the derivation specifies, estimates the change rate. Because the derivation is an optimization rather than a symmetry of a multiset, it has a modular shape. A better cover predictor can be dropped in without rewriting the meaning of the estimate.
+
+That modular shape is what Ker and Böhme revisit \cite{ker2008ws}. The original predictor is good enough for a clean derivation and biased on real images, because a pixel's cover value is correlated with its neighbors in a way a parity-only reconstruction ignores. Predicting the cover pixel from a local neighborhood, and putting that prediction into the weighted estimate, cuts the bias. The statistical analysis that comes with the revision tells an analyst when the estimate's variance should be trusted and when the image is too small or too smooth for the number to be sharp. Weighted stego became the workhorse length estimator for scattered replacement because of this revision as much as because of the original definition.
+
+Sequential embedding is a different hypothesis, and it should be labeled as one. Fridrich and Goljan assume the touched pixels are at random positions, so one rate describes the image \cite{fridrich2004ws}. A sender who writes a contiguous prefix and stops has produced a rate that is large on the prefix and zero after it. A single whole-image weighted estimate then averages the prefix with a long innocent tail and reports a small rate. The sequential adaptation keeps the same per-pixel weighted residual and asks where along the scan the residual's cumulative sum changes regime. The estimate is a cut point plus a rate on the used side. This is the form that corresponds to the way student implementations and a number of products actually write, and it is the form chi-square was already exploiting qualitatively when the p-value fell off a cliff at the end of the message \cite{westfeld2000}. A tool that runs only the scattered estimator will under-call sequential payloads. A tool that runs only a prefix search will mis-handle a keyed scatter. The embedding program's address rule is part of the forensic question.
+
+Weighted stego shares the scope limit of the other replacement estimators. The residual it studies is the residual of a parity overwrite. A matching step of $-1$ that crosses a pair boundary is a different residual. A cost-based $\pm 1$ change at a location chosen to be unpredictable is a residual the local predictor was built to consider likely. In that last case the estimator's cover model and the embedder's cost function are trying to approximate the same neighborhood, and the estimator loses the easy bias it had against naive replacement. This is another way to say why the handoff in Chapter~\ref{sec:handoff} changed detection.
+
+\subsection{Matching is additive noise}
+
+Harmsen and Pearlman analyze an embedder that adds an independent noise pattern to the cover, which is a fair model of matching and a poor model of replacement \cite{harmsen2003}. Under matching, each visited pixel stays put with probability one half and otherwise moves by $\pm 1$. The histogram of the image is the cover histogram convolved with the distribution of that small noise. Convolution is multiplication in the Fourier transform of the histogram, the histogram characteristic function. Adding a lump of probability at small displacements damps the high frequencies of that function. The center of mass of the characteristic function shifts. A shift past a threshold is a detection statistic.
+
+The beauty of the argument is that it does not need a parity symmetry. The weakness is that real images, especially images that have never been JPEG compressed, have characteristic functions that vary so much from picture to picture that a raw center-of-mass threshold is unstable. JPEG compression itself leaves periodic structure in the histogram, and that structure makes the statistic behave differently on decompressed covers than on raw scans. An analyst who tunes on one and tests on the other will publish a detector that does not travel.
+
+Ker takes the characteristic-function idea into grayscale images and shows the instability in a controlled way \cite{ker2005match}. The uncalibrated center of mass, which can look decisive on images that passed through JPEG, loses power on never-compressed grayscale covers. The repair is calibration by downsampling. A downsampled image is a coarser version of the same scene. Embedding noise, being high frequency and local, is affected by downsampling differently from the cover content. Comparing the statistic on the image with the statistic on its downsample cancels a large part of the cover's own contribution. The calibrated statistic detects matching more reliably on the images where the raw statistic was guessing. This paper is the template for a lot of later steganalysis, including feature-based methods that calibrate by cropping or by recompressing: do not trust a raw feature whose cover distribution is wider than the embedding's effect, and subtract a reference version of the same feature when you can build one.
+
+Replacement detectors aimed at matching, and matching detectors aimed at replacement, are the standard way to get a flattering false negative. A paper that shows RS returning a near-zero rate on a matching embedder has reproduced Ker’s scope limit. It has not produced a secure embedder. The matched detector for that embedder is in the Harmsen and Ker line, and beyond it in the feature line that followed.
+
+\subsection{Adjacency features}
+
+Histogram tests throw away the arrangement of pixels and keep the values. Images are arrangements. Pevný, Bas, and Fridrich build the subtractive pixel adjacency matrix to put the arrangement back in a fixed-length feature \cite{pevny2010spam}. Form the differences between neighboring pixels in several directions. Those differences are small on smooth regions and large on edges. Truncate them to a bounded range so that a few outliers do not create a huge alphabet. Model the truncated differences as a Markov chain. The transition probabilities, estimated as co-occurrence counts, become the feature vector. In the usual truncation the dimension lands in the high hundreds, $686$ features in the standard second-order horizontal-and-vertical construction that people quote from the paper.
+
+The vector is a blind feature. It does not contain a derivation of a payload length. A classifier trained on cover vectors and stego vectors learns a boundary. For replacement and matching at moderate rates the boundary is easy, because those embedders change difference distributions in a consistent direction. For a cost-based embedder at a low rate the boundary is the research problem of the next decade, and SPAM is one of the baselines that problem beat, which is a compliment to a 2010 feature. SPAM also makes a particular experimental sin visible. If the classifier is trained on one camera and tested on another, the transition probabilities of the cover can move as much as the embedding moved them. The detector was never only a detector of LSB. It was a detector of a joint hypothesis about the cover source and the embedder. Chapter~\ref{sec:data} is about that joint hypothesis.
+
+Zhu, Zhang, and Wan are the specialized cousin of this idea, and they belong in the detection chapter even though their target is one algorithm \cite{zhu2013}. Edge-adaptive paired matching writes only where a difference clears a threshold. The adjacency features of a general Markov model may eventually see that, given enough training, and a histogram of the differences sees it immediately, because the threshold is a point mass waiting to happen. Specialized detectors are unfashionable once universal features exist, and they remain the right tool when the embedder publishes a cut. An analyst facing a claimed new edge LSB should plot the difference histogram before training a network.
+
+\subsection{Rich models, and the ensemble that could train them}
+
+Fridrich and Kodovský assemble the spatial rich model by taking the residual idea seriously and refusing to bet on one residual \cite{fridrich2012srm}. A bank of linear and nonlinear high-pass filters produces many versions of ``the image minus a prediction of the image.'' On each residual, co-occurrences of neighboring values are counted, with quantization and truncation to keep the bins stable. The union of those counts is a feature vector on the order of $34{,}671$ dimensions in the standard spatial configuration. The design goal is breadth. An embedder that hides from one filter should collide with another. LSB replacement collides with almost all of them. WOW and the later costs are attempts to collide with as few as possible, by placing changes where many filters already have a large residual \cite{holub2012,li2014}.
+
+A vector of that size cannot be handed to a naive dense classifier with a few thousand training images. Kodovský, Fridrich, and Holub train an ensemble of simple linear classifiers on random subspaces of the features and merge their decisions \cite{kodovsky2012}. Each member sees a projection small enough to estimate. The ensemble sees the breadth. The combination of the rich model and the ensemble is the reference steganalyzer of its period, and it is still the reference a new detector has to beat or to explain. Agrawal and Naik's 2025 pruning paper is best understood as a revision of this stack: keep the residuals a person can name, drop the ones an entropy rule considers redundant, compute co-occurrences where the variance justifies the cost, and accept a small accuracy gap on a mixed test in exchange for a large drop in work \cite{agrawal2025}.
+
+Two interpretive points keep the rich model from being mythologized.
+
+It is still a cover model, just a high-dimensional one. The ensemble learns the cloud of residual co-occurrences that the training covers occupy. A stego image is a point outside that cloud, or not. Change the camera, the resize, the demosaicing, or the bit depth, and the cloud moves. A reported equal-error rate on BOSSBase is a number about BOSSBase. Luo and coauthors spend a substantial part of their survey on exactly this limit, and on the databases that were built later to stress it \cite{luo2024survey,bas2011}.
+
+It does not hand back a payload length. Structural estimators do. A forensic report that says ``the rich model scored this image in the stego class'' is a classification. A report that says ``weighted stego estimates a replacement rate of $0.12$ on the first $40$ percent of the raster, and the header bytes decode'' is an explanation. Both are allowed to be true on the same file. The classification is harder to dodge with a clever scheduler. The explanation is harder to argue with in front of a person who has to decide. Mature analysis prints both and does not pretend they are the same sentence.
+
+\subsection{Networks}
+
+Learned detectors take the residual bank and ask whether the filters themselves should be designed by a person.
+
+The early spatial networks keep a fixed high-pass layer, on the reasonable bet that a network allowed to see raw pixels will spend its capacity modeling the picture instead of the noise. Xu, Wu, and Shi add an absolute-value layer after the first convolution, use a bounded activation early so the feature maps cannot explode, and train a compact convolutional network that is competitive with the hand-built features of its year on the standard adaptive embedders \cite{xu2016}. The absolute value is doing something a co-occurrence also does, which is treating a residual of $+2$ and a residual of $-2$ as related events. The network is small enough that later papers use it as a transferable baseline. That second life is the source of the confusion in Chapter~\ref{sec:recent}. A Xu-Net checkpoint trained on one embedder is a detector of that embedder. It is not an oracle called ``Xu-Net'' that returns security as a service.
+
+Ye, Ni, and Yi push the first layer closer to the rich-model filters, initialize with those filters, allow the data to refine them, and use a truncated linear unit that respects the way residuals were truncated in the hand-built features \cite{ye2017}. A selection-channel-aware variant, when the change probabilities are known or estimated, weights the evidence toward pixels the embedder preferred. This is the network version of the observation that a public cost function tells the warden where to look. Against LSB replacement the selection channel is almost flat, because replacement does not have an interesting spatial preference beyond the key. Against HILL or UNIWARD the selection channel is the method. A comparison that runs a selection-channel-aware network against keyed LSB and a selection-channel-blind network against UNIWARD has stacked the deck, and a reader has to check which variant the table used.
+
+Boroumand, Chen, and Fridrich remove the fixed high-pass bet \cite{boroumand2019}. SRNet is a deep residual network that learns its own front-end filters, in the spatial domain and in JPEG, with pooling delayed so that the noise signal is not averaged away before it is measured. On the benchmarks of its paper it overtakes the rich-model ensemble against the cost-based embedders those benchmarks use. The training set is large, the model is large, and the result is reproducible in the way BOSS-era research tried to be. For LSB replacement the practical consequence is almost boring, and the boredom is the result. A residual network trained on replacement detects replacement. The open problems SRNet stands for are elsewhere: low rates of adaptive embedding, JPEG, and mismatch between training covers and case covers. Pointing an SRNet checkpoint from a different embedder at a new LSB variant and reporting an area under the curve near one half does not engage those problems. Training SRNet on the variant does.
+
+Kombrink, Geradts, and Worring, comparing detectors across papers that rarely share a protocol, treat generalization as the central unsolved detector problem \cite{kombrink2024}. A detector that is excellent on one scheme and silent on the next is the common case. The structural estimators are specialized and proud of it. The networks are specialized in practice and sometimes described as universal in the abstract. The accurate sentence is that universality is a research direction, pursued by training on mixtures, by leaving the last layers adaptable, and by testing on a camera the training set excluded. It is not a property an architecture possesses because it is deep.
+
+\subsection{How the pieces fail, side by side}
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{3.1cm}>{\raggedright\arraybackslash}p{3.5cm}>{\raggedright\arraybackslash}p{4.2cm}@{}}
+\toprule
+Detector & Aimed at & Assumes & Wrong question \\
+\midrule
+Chi-square on pairs \cite{westfeld2000} &
+Heavy or sequential replacement &
+Random message bits, populated pairs &
+A short scattered payload, or any matching payload \\
+\addlinespace
+RS \cite{fridrich2001} &
+One-bit replacement, length &
+Mask balance on covers &
+Matching, multi-bit writes, covers that are already unbalanced \\
+\addlinespace
+Sample pairs \cite{dumitrescu2003} &
+One-bit replacement, length &
+Difference symmetry &
+The same mismatches, plus a cover with a directional bias \\
+\addlinespace
+Structural frame \cite{ker2005struct} &
+Replacement, as a group trace &
+A declared cover symmetry &
+Any embedder whose transition matrix is not a parity overwrite \\
+\addlinespace
+Weighted stego \cite{fridrich2004ws,ker2008ws} &
+Replacement length, scattered or, with a prefix search, sequential &
+A local cover predictor &
+Matching and cost-based $\pm 1$ changes the predictor likes \\
+\addlinespace
+Characteristic function \cite{harmsen2003,ker2005match} &
+Additive $\pm 1$ noise, hence matching &
+A calibrating downsample when the cover varies &
+A pure replacement hypothesis, or a test set from another processing pipeline \\
+\addlinespace
+SPAM \cite{pevny2010spam} &
+Blind spatial changes after training &
+Training covers match the case &
+A new camera, a new resize, a payload far from the trained rate \\
+\addlinespace
+Rich model \cite{fridrich2012srm,kodovsky2012} &
+The same, with a wide residual bank &
+The same, plus enough images to fit an ensemble &
+Mismatch, and any report that needs a length rather than a class \\
+\addlinespace
+Xu-Net, Ye-Net, SRNet \cite{xu2016,ye2017,boroumand2019} &
+The embedder in the training labels &
+Labels, payloads, and cover processing close to the case &
+An off-the-shelf score on a new scheduler \\
+\bottomrule
+\end{tabular}
+\caption{Detectors in this chapter, by the question they answer. A blank cell in a paper's evaluation often means the wrong question was scored as a failure of detection.}
+\label{tab:detectors}
+\end{table}
+
+Table~\ref{tab:detectors} is the chapter in one page. The last column is the one to bring to a new LSB abstract. When the abstract says a detector ``failed,'' match the detector to the row and read the wrong-question column before accepting the verb.
+
+\subsection{What a careful examination stacks}
+
+On a file that might be classical spatial LSB, the useful order of work follows the table from the top and stops being clever when a simple answer appears.
+
+Start with the format. A lossless image that recently lived as a JPEG is already a different statistical object from a raw scan, and Ker's matching study is the reminder \cite{ker2005match}. Estimate a replacement length with sample pairs or RS, and estimate it again with weighted stego using a neighborhood predictor \cite{dumitrescu2003,fridrich2001,ker2008ws}. If the program under suspicion writes sequentially, use a prefix hypothesis rather than a single scattered rate. If the three structural estimates agree on a rate that is bounded away from zero, the file is a replacement case and the remaining work is extraction under the key assumptions, not a debate about whether a network would also have noticed. If the structural estimates sit at zero and the context still suggests a payload, switch families. Calibrated histogram features and a trained adjacency or rich-model score are the matching instruments \cite{harmsen2003,pevny2010spam,fridrich2012srm}. If the suspected sender is a published edge rule with a hard cut, plot the difference histogram before any of this, because the cut is a cheaper feature than a network \cite{zhu2013,luo2010}.
+
+A deep network is the right instrument when the suspected embedder is a cost-based method or an unknown adaptive method, and when a training set can be built that imitates it \cite{ye2017,boroumand2019}. It is a poor first instrument on a sequential replacement with a known header, because the header is a literal string and the structural estimators already return a length a report can defend. Chapter~\ref{sec:practice} is that case, written out on the kind of container this project actually ships.

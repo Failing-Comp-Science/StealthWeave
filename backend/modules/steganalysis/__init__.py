@@ -1,8 +1,8 @@
 """
 Steganalysis Module
 
-Classical statistical attacks (progressive chi-square, sample pair analysis,
-RS-analysis) plus sequential Weighted Stego for this app's raster-prefix LSB.
+Classical LSB attacks, sequential Weighted Stego, and per-carrier suites
+(JPEG DCT-QIM frame, zero-width text).
 """
 from .attacks import (
     ChiSquareAttack,

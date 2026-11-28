@@ -18,7 +18,6 @@ from pydantic import BaseModel, Field
 
 class CoverType(str, Enum):
     IMAGE = "IMAGE"
-    VIDEO = "VIDEO"
 
 
 class PayloadType(str, Enum):
@@ -63,16 +62,11 @@ class PayloadCompression(str, Enum):
 
 # Restricted cover/payload matrix enforced at the API layer.
 #   IMAGE cover -> {TEXT_MESSAGE, TEXT_FILE, IMAGE}
-#   VIDEO cover -> {TEXT_MESSAGE, TEXT_FILE, IMAGE}
 ALLOWED_PAYLOADS = {
     CoverType.IMAGE: [PayloadType.TEXT_MESSAGE, PayloadType.TEXT_FILE, PayloadType.IMAGE],
-    CoverType.VIDEO: [PayloadType.TEXT_MESSAGE, PayloadType.TEXT_FILE, PayloadType.IMAGE],
 }
 
-# Tokens we recognize for validation. VIDEO is intentionally NOT a container
-# payload type; it is listed only so a VIDEO-into-cover request produces a clear
-# 400 (task: "Reject VIDEO payload into a VIDEO cover") instead of a 422.
-KNOWN_PAYLOAD_TOKENS = {"TEXT_MESSAGE", "TEXT_FILE", "IMAGE", "VIDEO"}
+KNOWN_PAYLOAD_TOKENS = {"TEXT_MESSAGE", "TEXT_FILE", "IMAGE"}
 
 
 class PresetCapacity(BaseModel):
@@ -80,8 +74,6 @@ class PresetCapacity(BaseModel):
 
     Image presets populate ``target_quality_factor`` +
     ``max_bytes_text_message`` / ``max_bytes_text_file`` / ``max_bytes_image``.
-    Video presets populate ``target_crf`` + the per-minute rates and
-    ``max_bytes_image``.
 
     ``compression_preset`` / ``text_compression_factor`` echo the channel-level
     compression preset the capacity was computed under (e.g. NO_COMPRESSION =>
@@ -111,23 +103,15 @@ class PresetCapacity(BaseModel):
     max_bytes_text_message: Optional[int] = None
     max_bytes_text_file: Optional[int] = None
 
-    # Image payload (image covers + video covers) / video-only rates
+    # Image payload
     max_bytes_image: Optional[int] = None
-    target_crf: Optional[int] = None
-    max_bytes_per_minute_text_message: Optional[int] = None
-    max_bytes_per_minute_text_file: Optional[int] = None
 
     # Diagnostics (optional; useful for the evaluation harness)
     total_blocks: Optional[int] = None
     high_texture_blocks: Optional[int] = None
     usable_coeff_slots: Optional[int] = None
-    iframes_total: Optional[int] = None
-    iframes_per_minute: Optional[float] = None
-    usable_coeff_slots_per_iframe: Optional[int] = None
     width: Optional[int] = None
     height: Optional[int] = None
-    fps: Optional[float] = None
-    duration_sec: Optional[float] = None
 
     # Itemized accounting breakdown (NEW in Stage 2)
     accounting: Optional[dict] = None
@@ -215,21 +199,53 @@ class HstgHeaderScan(BaseModel):
     version: Optional[int] = None
 
 
-class AnalyzeResponse(BaseModel):
-    """Chi-square + SPA + RS + primary sets + sequential WS + HSTG header scan.
+class SuiteReport(BaseModel):
+    """One detector in the suite that ran for this carrier."""
+    id: str
+    decision: str
+    score: float
+    mode: str
+    limitations: List[str] = []
+    placement: Optional[str] = None
+    estimates: Optional[dict] = None
 
-    ``verdict`` is ``lsb_suspected`` if the sequential LSBs carry this app's
-    HSTG v1 wrapper, sequential WS flags a diluted prefix, or SPA and RS both
-    estimate a rate ≥ 0.15 on a non-JPEG. Chi-square and primary sets are
-    reported but do not vote. A flag is not proof of a specific hidden file.
+
+class SuspectedMode(BaseModel):
+    """A mode the fusion is willing to name, with the detectors that accused it."""
+    mode: str
+    placement: Optional[str] = None
+    evidence: List[str]
+    estimates: Optional[dict] = None
+
+
+class NotTestedMode(BaseModel):
+    """A mode this carrier's suites cannot see. Absence is not clearance."""
+    mode: str
+    reason: str
+
+
+class AnalyzeResponse(BaseModel):
+    """Steganalysis for one carrier.
+
+    ``verdict`` is ``likely_clean``, ``stego_suspected``, ``inconclusive``, or
+    the spatial alias ``lsb_suspected`` (this app's HSTG header, sequential
+    WS, or SPA and RS both at a rate of at least 0.15 on a lossless image).
+    The named mode is ``suspected_modes``, not a new verdict word.
+    Chi-square and primary sets are reported on lossless images and do not
+    vote. JPEG files do not run the spatial suite. A flag is not proof of a
+    specific hidden file, and ``not_tested`` lists modes that were not checked.
     """
     verdict: str
-    chi_square: AnalyzeDetectorResult
-    sample_pairs: AnalyzeDetectorResult
-    rs_analysis: AnalyzeDetectorResult
-    primary_sets: AnalyzeDetectorResult
-    sequential_ws: SequentialWsResult
-    hstg_header: HstgHeaderScan
+    media_kind: str
+    suspected_modes: List[SuspectedMode] = []
+    suites: List[SuiteReport] = []
+    not_tested: List[NotTestedMode] = []
+    chi_square: Optional[AnalyzeDetectorResult] = None
+    sample_pairs: Optional[AnalyzeDetectorResult] = None
+    rs_analysis: Optional[AnalyzeDetectorResult] = None
+    primary_sets: Optional[AnalyzeDetectorResult] = None
+    sequential_ws: Optional[SequentialWsResult] = None
+    hstg_header: Optional[HstgHeaderScan] = None
 
 
 class ErrorResponse(BaseModel):
@@ -270,19 +286,6 @@ class StegoErrorCode(str, Enum):
     IMAGE_CAPACITY_EXCEEDED = "IMAGE_CAPACITY_EXCEEDED"
     IMAGE_EMBED_FAILED = "IMAGE_EMBED_FAILED"
     IMAGE_NO_PAYLOAD_FOUND = "IMAGE_NO_PAYLOAD_FOUND"
-
-    # --- video ---
-    VIDEO_FILE_EMPTY = "VIDEO_FILE_EMPTY"
-    VIDEO_FORMAT_UNSUPPORTED = "VIDEO_FORMAT_UNSUPPORTED"
-    VIDEO_CODEC_UNSUPPORTED = "VIDEO_CODEC_UNSUPPORTED"
-    VIDEO_PROBE_FAILED = "VIDEO_PROBE_FAILED"
-    VIDEO_NO_USABLE_FRAMES = "VIDEO_NO_USABLE_FRAMES"
-    VIDEO_NO_I_FRAMES = "VIDEO_NO_I_FRAMES"
-    VIDEO_CAPACITY_EXCEEDED = "VIDEO_CAPACITY_EXCEEDED"
-    VIDEO_PAYLOAD_TOO_LARGE = "VIDEO_PAYLOAD_TOO_LARGE"
-    VIDEO_EMBED_FAILED = "VIDEO_EMBED_FAILED"
-    VIDEO_OUTPUT_ENCODE_FAILED = "VIDEO_OUTPUT_ENCODE_FAILED"
-    VIDEO_TEMPFILE_FAILED = "VIDEO_TEMPFILE_FAILED"
 
     # --- decode / recovery ---
     DECODE_NO_PAYLOAD = "DECODE_NO_PAYLOAD"

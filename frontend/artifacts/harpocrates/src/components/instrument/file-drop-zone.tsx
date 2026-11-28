@@ -1,6 +1,6 @@
 import { useRef, useState, type ChangeEvent, type DragEvent, type ReactNode, type RefObject } from "react";
-import { Check, FileImage, FileText, Film, Upload, X } from "lucide-react";
-import { formatBytes, formatDuration } from "@/lib/format";
+import { AudioLines, Check, FileImage, FileText, Upload, X } from "lucide-react";
+import { formatBytes } from "@/lib/format";
 import { classifyFile, type Modality } from "@/lib/file-classify";
 import { sniffImageDimensions } from "@/lib/image-dimensions";
 
@@ -10,29 +10,27 @@ export interface DropFile {
   file: File;
   url: string;
   kind: DropFileKind;
-  /** Concrete format token from magic-byte sniffing, e.g. "png" | "mp4". */
+  /** Concrete format token from magic-byte sniffing, e.g. "png" | "jpeg". */
   format?: string;
   width?: number;
   height?: number;
-  durationSec?: number;
-  bitrateKbps?: number;
 }
 
 const KIND_ACCEPT: Record<DropFileKind, string> = {
   image: "image/png,image/jpeg,image/webp,image/bmp,image/gif,.png,.jpg,.jpeg,.webp,.bmp,.gif",
-  video: "video/mp4,video/webm,video/quicktime,video/x-matroska,video/ogg,.mp4,.webm,.mov,.mkv,.m4v,.ogv",
+  audio: "audio/wav,audio/wave,audio/x-wav,.wav",
   text: "text/plain,text/markdown,text/html,application/json,text/csv,.txt,.md,.html,.json,.csv,.log",
 };
 
 const KIND_BADGES: Record<DropFileKind, string[]> = {
   image: ["PNG", "JPG", "WEBP", "BMP"],
-  video: ["MP4", "WEBM", "MOV"],
+  audio: ["WAV"],
   text: ["TXT", "MD", "HTML"],
 };
 
 const KIND_ICON: Record<DropFileKind, ReactNode> = {
   image: <FileImage size={16} />,
-  video: <Film size={16} />,
+  audio: <AudioLines size={16} />,
   text: <FileText size={16} />,
 };
 
@@ -56,30 +54,12 @@ async function buildDropFile(file: File, kind: DropFileKind, format?: string): P
       return base;
     }
   }
-  if (kind === "video") {
-    return new Promise((resolve) => {
-      const video = document.createElement("video");
-      video.preload = "metadata";
-      video.onloadedmetadata = () => {
-        const durationSec = Number.isFinite(video.duration) ? video.duration : undefined;
-        resolve({
-          ...base,
-          width: video.videoWidth,
-          height: video.videoHeight,
-          durationSec,
-          bitrateKbps: durationSec && durationSec > 0 ? Math.round((file.size * 8) / durationSec / 1000) : undefined,
-        });
-      };
-      video.onerror = () => resolve(base);
-      video.src = url;
-    });
-  }
   return Promise.resolve(base);
 }
 
 function previewMeta(selected: DropFile) {
   if (selected.kind === "image") return selected.width && selected.height ? `${selected.width} × ${selected.height}` : "IMAGE READY";
-  if (selected.kind === "video") return `${selected.durationSec ? formatDuration(selected.durationSec) : "—"} · VIDEO`;
+  if (selected.kind === "audio") return "WAV";
   return "TEXT FILE";
 }
 
@@ -105,14 +85,10 @@ function FilePreview({
   previewTestId: string;
 }) {
   return (
-    <div className={`selected-image${selected.kind === "text" ? " no-media" : ""}`} data-testid={previewTestId}>
-      {selected.kind !== "text" && (
-        <div className={selected.kind === "video" ? "preview-video-wrap" : "preview-image-wrap"}>
-          {selected.kind === "image" ? (
-            <img src={selected.url} alt="Selected file" />
-          ) : (
-            <video src={selected.url} muted playsInline preload="metadata" data-testid={`preview-video-${testIdPrefix}`} />
-          )}
+    <div className={`selected-image${selected.kind === "text" || selected.kind === "audio" ? " no-media" : ""}`} data-testid={previewTestId}>
+      {selected.kind === "image" && (
+        <div className="preview-image-wrap">
+          <img src={selected.url} alt="Selected file" />
           <div className="image-overlay"><Check size={20} /></div>
         </div>
       )}
@@ -120,8 +96,8 @@ function FilePreview({
         <div className="file-name">{KIND_ICON[selected.kind]}<strong>{selected.file.name}</strong></div>
         <div className="file-meta">{formatBytes(selected.file.size)} <span>·</span> {previewMeta(selected)}</div>
         <div className="file-actions">
-          <button onClick={onReplace} data-testid={`button-replace-${testIdPrefix}`}>Replace</button>
-          <button onClick={onClear} className="remove-link" data-testid={`button-remove-${testIdPrefix}`}><X size={13} /> Remove</button>
+          <button onClick={onReplace} aria-label={`Replace ${selected.file.name}`} data-testid={`button-replace-${testIdPrefix}`}>Replace</button>
+          <button onClick={onClear} aria-label={`Remove ${selected.file.name}`} className="remove-link" data-testid={`button-remove-${testIdPrefix}`}><X size={13} /> Remove</button>
         </div>
       </div>
       <input
@@ -175,6 +151,8 @@ function FileDropZone({
 }: FileDropZoneProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
+  const [processing, setProcessing] = useState(false);
+  const [uploadPercent, setUploadPercent] = useState(0);
   const accept = kinds.map((kind) => KIND_ACCEPT[kind]).join(",");
   const badges = formats ?? kinds.flatMap((kind) => KIND_BADGES[kind]);
   const resolvedInputTestId = inputTestId ?? `input-file-${testIdPrefix}`;
@@ -191,17 +169,30 @@ function FileDropZone({
       resetInput?.();
       return;
     }
+    setProcessing(true);
+    setUploadPercent(20);
+    const progressTimer = setInterval(() => {
+      setUploadPercent((prev) => (prev < 85 ? prev + 15 : prev));
+    }, 120);
+
     void classifyFile(file, kinds)
       .then(async (res) => {
+        setUploadPercent(75);
         if (res.ok && res.modality) {
           const dropFile = await buildDropFile(file, res.modality, res.format);
+          setUploadPercent(100);
           onSelect(dropFile);
         } else {
           onReject?.(res.reason ?? "Unsupported file.");
         }
       })
       .catch(() => onReject?.("Could not read that file."))
-      .finally(() => resetInput?.());
+      .finally(() => {
+        clearInterval(progressTimer);
+        setProcessing(false);
+        setUploadPercent(0);
+        resetInput?.();
+      });
   };
 
   const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -213,6 +204,13 @@ function FileDropZone({
     setDragging(false);
     process(event.dataTransfer.files?.[0]);
   };
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      if (!processing) inputRef.current?.click();
+    }
+  };
+
   return (
     <div className="upload-module">
       <div className="step-heading">
@@ -224,18 +222,36 @@ function FileDropZone({
       </div>
       {!selected ? (
         <div
-          className={dragging ? "drop-zone dragging" : "drop-zone"}
-          onClick={() => inputRef.current?.click()}
-          onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
+          className={dragging ? "drop-zone dragging" : processing ? "drop-zone processing" : "drop-zone"}
+          role="button"
+          tabIndex={0}
+          aria-label={`${headline}: ${cta}. ${subline}. Click or press Enter to choose file.`}
+          aria-busy={processing}
+          onClick={() => !processing && inputRef.current?.click()}
+          onKeyDown={handleKeyDown}
+          onDragOver={(event) => { event.preventDefault(); if (!processing) setDragging(true); }}
           onDragLeave={() => setDragging(false)}
           onDrop={handleDrop}
           data-testid={`dropzone-${testIdPrefix}`}
         >
           <input ref={inputRef} type="file" accept={accept} onChange={handleChange} hidden data-testid={resolvedInputTestId} />
-          <span className="drop-icon"><Upload size={22} strokeWidth={1.3} /></span>
-          <strong>{cta}</strong>
-          <span>{hint}</span>
-          <div className="format-badges">{badges.map((format) => <b key={format}>{format}</b>)}</div>
+          {processing ? (
+            <div className="drop-processing-state" role="status" aria-live="polite">
+              <div className="button-loader drop-loader" />
+              <strong>Reading & verifying carrier…</strong>
+              <span>Sniffing headers & dimensions ({uploadPercent}%)</span>
+              <div className="drop-progress-track">
+                <div className="drop-progress-fill" style={{ width: `${uploadPercent}%` }} />
+              </div>
+            </div>
+          ) : (
+            <>
+              <span className="drop-icon"><Upload size={22} strokeWidth={1.3} /></span>
+              <strong>{cta}</strong>
+              <span>{hint}</span>
+              <div className="format-badges">{badges.map((format) => <b key={format}>{format}</b>)}</div>
+            </>
+          )}
         </div>
       ) : (
         <FilePreview

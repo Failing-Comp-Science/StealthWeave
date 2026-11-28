@@ -4,8 +4,6 @@
  *
  *   POST /api/stego/image/encode   (raster covers -> spatial LSB PNG; UI prefers in-browser)
  *   POST /api/stego/image/decode   (PNG/BMP client LSB; JPEG files still hit the server for legacy DCT)
- *   POST /api/stego/video/encode   (I-frame DCT-QIM + H.264 CRF re-encode)
- *   POST /api/stego/video/decode
  *
  * Reuses the Orval-generated client (`@workspace/api-client-react`) per the
  * audit reuse map (§4/§6): the shared `ApiError` (whose message carries the
@@ -16,7 +14,7 @@
  *
  * Preset axis: the UI sends ONE `preset` field (LOSSLESS | CHAT_STANDARD |
  * CHAT_HD); the backend resolves it into the complete engine configuration
- * (QF/CRF, QIM delta, LSB depth, container tier, DEFLATE-if-smaller
+ * (QF, QIM delta, LSB depth, container tier, DEFLATE-if-smaller
  * compression policy). The legacy parameters (carrier_preset,
  * payload_compression, compress, compression_preset) are no longer sent.
  * Decode reads the container's FLAG_COMPRESSED from the header and surfaces it
@@ -24,7 +22,6 @@
  */
 import {
   stegoImageDecode,
-  stegoVideoDecode,
   ApiError,
   PayloadType as ApiPayloadType,
   type DecodeResponse,
@@ -42,6 +39,7 @@ import { buildContainer, embedImage, extractImage, decodeImageToRgb } from "@/li
 import { CompressionPresetId, PayloadType as ContainerPayloadType } from "@/lib/stego/index";
 import { spatialContainerBudget } from "@/lib/stego/capacity";
 import { isSpatialImageFormat, isSpatialStegoFormat } from "@/lib/stego/spatial-formats";
+import { apiUrl } from "@/lib/api-config";
 
 /** UI payload id -> server enum. */
 const UI_TO_API: Record<PayloadType, ApiPayloadType> = {
@@ -120,11 +118,11 @@ type ExtractResultRaw = import("@/lib/encode-decode-mock").ExtractResult;
 export type ExtractApiResult = ExtractResultRaw & { compressed: boolean };
 
 /**
- * Embed a payload into a cover via the dedicated image/video endpoints.
+ * Embed a payload into an image cover.
  * Returns the real stego file bytes for download plus panel metadata.
  *
- * The generated `stegoImageEncode` / `stegoVideoEncode` return `Promise<Blob>`
- * and discard response headers, so the encode calls bypass the Orval client
+ * The generated `stegoImageEncode` returns `Promise<Blob>`
+ * and discards response headers, so the encode calls bypass the Orval client
  * with a raw `fetch` to the same /api/stego/... routes to read the real
  * per-encode X-Stego-PSNR / X-Stego-SSIM / X-Stego-BER metrics.
  */
@@ -134,7 +132,6 @@ export async function runEmbed(
   signal?: AbortSignal,
 ): Promise<EncodeResult> {
   const { cover, payloadType, payloadData, password, preset } = input;
-  const isVideo = cover.kind === "video";
 
   onProgress({ stage: "uploading", percent: 10, detail: "UPLOADING COVER + PAYLOAD" });
   await sleep(250);
@@ -156,22 +153,27 @@ export async function runEmbed(
     return runClientEmbed(input, onProgress, signal);
   }
 
-  onProgress({ stage: "calculating", percent: 30, detail: "CALCULATING CAPACITY & PRESET" });
-  await sleep(250);
+  onProgress({ stage: "calculating", percent: 25, detail: "CHECKING CAPACITY" });
+  await sleep(200);
 
-  onProgress({ stage: "embedding", percent: 55, detail: "EMBEDDING INTO CARRIER" });
-  const { blob, headers } = await encodeViaFetch(
-    isVideo ? "/api/stego/video/encode" : "/api/stego/image/encode",
+  onProgress({ stage: "embedding", percent: 45, detail: "EMBEDDING INTO CARRIER" });
+
+  let blob: Blob;
+  let headers: Headers;
+  const res = await encodeViaFetch(
+    apiUrl("/api/stego/image/encode"),
     formData,
     signal,
   );
+  blob = res.blob;
+  headers = res.headers;
+
   onProgress({ stage: "embedding", percent: 100, detail: "EMBEDDED — READY" });
 
-  const extension = isVideo ? "mp4" : "png";
   const base = cover.file.name.replace(/\.[^.]+$/, "") || "cover";
   return {
-    fileName: `${base}-harpocrates.${extension}`,
-    algorithm: isVideo ? "video_dct_qim" : "image_lsb",
+    fileName: `${base}-harpocrates.png`,
+    algorithm: "image_lsb",
     psnr: parseHeaderFloat(headers.get("X-Stego-PSNR")),
     ssim: parseHeaderFloat(headers.get("X-Stego-SSIM")),
     ber: parseHeaderFloat(headers.get("X-Stego-BER")),
@@ -342,7 +344,7 @@ function extensionFor(mime: string | undefined, fallback: string): string {
 }
 
 /**
- * Extract a payload from a stego image/video via the dedicated endpoints.
+ * Extract a payload from a stego image.
  * Mirrors the mock result shape; `compressed` reports whether the container
  * payload was DEFLATEd or carried raw ("No Compression").
  */
@@ -352,8 +354,6 @@ export async function runExtract(
   onProgress: (progress: ExtractProgress) => void,
   signal?: AbortSignal,
 ): Promise<ExtractApiResult> {
-  const isVideo = stego.kind === "video";
-
   onProgress({ stage: "uploading", percent: 10, detail: "UPLOADING CARRIER" });
   await sleep(250);
 
@@ -366,9 +366,7 @@ export async function runExtract(
   let res: DecodeResponse;
   try {
     onProgress({ stage: "reading", percent: 30, detail: "READING HSTG CONTAINER" });
-    res = isVideo
-      ? await stegoVideoDecode({ stego: stego.file, password }, { signal })
-      : await stegoImageDecode({ stego: stego.file, password }, { signal });
+    res = await stegoImageDecode({ stego: stego.file, password }, { signal });
   } catch (err) {
     onProgress({ stage: "error", percent: 100, detail: "EXTRACTION FAILED" });
     rethrow(err, "Extraction failed — the server may have rejected this file.");
@@ -387,7 +385,7 @@ export async function runExtract(
       textContent,
       fileName: `${base}-recovered.txt`,
       fileSize: new TextEncoder().encode(textContent).length,
-      algorithm: isVideo ? "video_dct_qim" : "image_lsb",
+      algorithm: "image_lsb",
       encrypted,
       magic,
       compressed,
@@ -403,13 +401,11 @@ export async function runExtract(
     fileSize: fileBlob?.size ?? 0,
     fileBlob,
     mimeType: res.mime_type ?? fileBlob?.type,
-    algorithm: isVideo
-      ? "video_dct_qim"
-      : /\.png$|\.bmp$/i.test(stego.file.name)
-        ? "image_lsb"
-        : type === "image"
-          ? "image_dct_qim"
-          : "image",
+    algorithm: /\.png$|\.bmp$/i.test(stego.file.name)
+      ? "image_lsb"
+      : type === "image"
+        ? "image_dct_qim"
+        : "image",
     encrypted,
     magic,
     compressed,

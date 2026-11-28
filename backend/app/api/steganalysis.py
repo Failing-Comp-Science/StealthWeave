@@ -54,7 +54,7 @@ async def sequential_ws_analyze(
             "/steganalysis/sequential-ws expects an image (PNG/JPEG/BMP).",
         )
     data = await cover.read()
-    _validate_upload(data, is_video=False)
+    _validate_upload(data)
     rgb = _decode_image(data)
 
     mode_norm = (mode or "prefix").strip().lower()

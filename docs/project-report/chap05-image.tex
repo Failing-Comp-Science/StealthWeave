@@ -1,0 +1,69 @@
+\section{Image embedding}
+\label{sec:image}
+
+The image stage is the last write in the ordinary pipeline. It receives the sealed container from Section~\ref{sec:crypto} and places those bytes in the picture. For a normal encode it uses the least significant bit of each colour sample and saves a PNG. When the carrier is a JPEG, the same container is placed by quantisation index modulation, one bit per luminance block. The two writers differ in where the bits sit, and in how well they survive a later resave.
+
+\subsection{Spatial LSB}
+
+Least-significant-bit replacement stores payload bits in the lowest bit or bits of each colour sample. A sample is an integer from 0 to 255. Changing the lowest bit changes that integer by one, which is one part in 255 of the full scale. At one bit per channel the change is the smallest step the file format can represent.
+
+The writer can use one, two, or three bits of each sample. The pipeline uses one. The fit check has already refused a container that does not fit at that depth. On the way back the reader tries one bit, then two, then three, and keeps the depth whose CRC-32 matches, so a file written with a deeper setting can still be opened.
+
+The bits follow the picture in reading order: rows from top to bottom, and inside a row the red, green, and blue samples from left to right. A transparency channel is dropped before the write, and the PNG that comes back is an ordinary colour image. The browser and the server pack those bits the same way, so a file from one side opens on the other.
+
+Because the version-1 header occupies the first 14 bytes, the first 112 bits of a one-bit embed are that header. They include the ASCII letters of \texttt{HSTG}. A detector that knows this layout can look there directly. Section~\ref{sec:detect} does exactly that. Sequential embedding of a long random payload also leaves the statistical traces that sample-pair analysis and regular/singular analysis were built to estimate. A short message leaves a short trace. The header scan is aimed at that short-message case, where the classical rate estimators often stay quiet.
+
+PNG is the output because the samples are stored exactly, so the bits read back are the bits written. The browser treats the bit error rate of this path as zero. If every sample carried a random bit, about half the samples would change by 1, the mean squared error would be $1/2$, and the peak signal-to-noise ratio would be
+\begin{equation}
+\label{eq:psnr}
+\mathrm{PSNR} = 20 \log_{10} \left( \frac{255}{\sqrt{1/2}} \right) \approx 51.1\,\mathrm{dB}.
+\end{equation}
+A real message changes only the start of the picture, so most samples are untouched and the figure for the whole image is higher. Structural similarity, computed when both arrays are in hand, stays essentially at 1 for a one-level change. It matters more for the JPEG writer, where the change is larger. Section~\ref{sec:eval} keeps the two measurements apart.
+
+\subsection{Keeping the samples intact}
+
+This stage assumes the sample values will be kept. Resaving the PNG as a JPEG, or sending it through a chat application that recompresses photographs, changes those samples. The seal then fails, and extract returns an error rather than a damaged message. A file that must face that kind of resave uses the JPEG writer below, and even then the preset text warns that survival is not guaranteed.
+
+\subsection{DCT-QIM}
+
+The JPEG writer is a quantisation-index modulator~\cite{chenwornell,t81}. The picture is split into the usual $8 \times 8$ JPEG blocks. Brightness is transformed with the discrete cosine transform and quantised with the standard luminance table, scaled for the quality chosen by the preset. Colour is kept so the photograph still looks like itself, but the hidden bit is carried in the brightness block only.
+
+A block is used when it has at least two non-zero detail coefficients, ignoring the block average. The hidden bit is the parity of a simple summary of those coefficients: their average size, rounded to a step $\Delta$. To write the other parity, the writer nudges those coefficients onto the neighbouring step. The step used by default is 2.0. The chat presets use 1.0. The frame can also name a step of 4.0, so the reader does not need a separate note of which step was chosen.
+
+One bit is written per usable block, in reading order. After the bits are placed, the writer saves a real JPEG, reads it back, and corrects any block whose parity did not survive the save. It stops when the remaining errors fit inside the Reed--Solomon budget. If they do not, it refuses the image. A file that does not read back is not returned as a success.
+
+\subsection{Why the JPEG code sits outside the cipher}
+
+AES-GCM rejects a sealed blob if a single bit is wrong, so a code placed only inside the seal cannot repair JPEG damage. The JPEG branch therefore protects the finished container before it hides the bits.
+
+\begin{enumerate}
+\item Apply Reed--Solomon to the container, outside the cipher.
+\item Repeat the length, and a small code for the step $\Delta$, four times at the front of the bit stream.
+\item Append the coded container.
+\item Embed one bit per usable block.
+\end{enumerate}
+
+On extract, the four copies of the length are put to a vote. A tie is treated as unreadable rather than guessed, because a wrong length would send the decoder into the wrong bytes. The voted step is the one the reader uses. The code is decoded, and only then does the password check run. Up to 16 damaged bytes per block can be removed before that check. The code inside the container still protects the payload after a successful open. The outer code is the one that sees the JPEG.
+
+The quantisation table is read back from the JPEG file itself, so extract follows the file rather than a remembered quality setting.
+
+\subsection{Presets and what they configure}
+
+Table~\ref{tab:presets} is the single preset record the pipeline reads. The spatial depth is what a PNG write uses. The JPEG quality and the quantisation step are what the JPEG writer uses for the same name.
+
+\begin{table}[ht]
+\centering
+\caption{Unified presets as stored in the configuration module.}
+\label{tab:presets}
+\begin{tabular}{@{}llll@{}}
+\toprule
+Preset & Spatial depth & JPEG quality & QIM step \\
+\midrule
+Lossless & 1 bit / channel & 95 & 2.0 \\
+Chat HD & 1 bit / channel & 85 & 1.0 \\
+Chat Standard & 1 bit / channel & 75 & 1.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Lossless is the setting for a file that will be copied as it is. Chat HD and Chat Standard are the settings for a social upload, and both warn that a later recompression may destroy the payload. The capacity model holds back a little room on the chat settings, about seven percent and about ten percent, and it treats fewer blocks as usable. Those factors are planning margins. Section~\ref{sec:eval} shows what the JPEG measurements actually did.

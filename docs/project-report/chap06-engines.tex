@@ -1,0 +1,46 @@
+\section{The same pipeline on other carriers}
+\label{sec:engines}
+
+The stages up to the sealed payload stay the same when the carrier changes. What changes is the last write: where the bits are placed, and what kind of damage that carrier can survive. The writers in this section are part of that pipeline. The website's ordinary pass uses the PNG writer from Section~\ref{sec:image}. These writers cover a busier part of a picture, a JPEG that must be saved and read back, a sound file, and a line of text or a URL.
+
+\subsection{Texture-ordered spatial embedding}
+
+The adaptive embedder is a simplified relative of S-UNIWARD, the spatial universal wavelet distortion~\cite{uniward}. The published method builds a cost from directional wavelet filters and then embeds with syndrome-trellis coding so that the total cost of the changes is small. This module keeps the idea that a change should prefer a busy neighbourhood, and it drops the rest. A Sobel filter estimates the local gradient. A high gradient is a low cost. Bits are written at the lowest-cost samples first. Extraction repeats the same cost sort, which is determined by the cover content that remains after a one-level change, and reads in that order.
+
+Capacity is reported as eighty percent of a one-bit spatial budget, minus the version-1 header. The eighty percent is a conservative cap so the embedder can skip the smoothest samples. The password still selects AES-GCM and the CRC-32 frame. The placement is the part that changes.
+
+A classical detector that assumes a raster prefix will miss this placement. The fusion rule says so. Adaptive LSB is listed under modes that were not tested, with the reason that the placement is built to evade the prefix tests. The module is a laboratory baseline next to plain LSB. It is not a claim that the Sobel sort reproduces the undetectability numbers of the wavelet method.
+
+\subsection{The compression-proof command line}
+
+A command-line pass, started with \texttt{stego\_cli.py}, runs three modes aimed at a file that may be saved again: \texttt{lossless}, \texttt{dct\_robust}, and \texttt{fortress}. It uses the same cipher and the same checksum, in the shorter frame described at the end of Section~\ref{sec:crypto}.
+
+The lossless mode is texture-ordered multi-bit LSB, one to four bits per channel, saved as PNG. It skips Reed--Solomon. A PNG that is not edited is bit-exact, so parity bytes would only spend capacity. The JPEG modes use the order stated in the module: the payload, then CRC-32, then AES-GCM, then RS(255,\,223), then an interleave of depth 32, then an optional repeat. The repeat is the armour: once for \texttt{lite}, twice for \texttt{standard}, four times for \texttt{max}. Extract reverses the stack and runs the code before decrypt, which is the same reason given for the DCT-QIM channel code.
+
+The \texttt{dct\_robust} mode is spread-transform dither modulation on JPEG luminance. Each $8 \times 8$ block hides one bit. Eight mid-band AC positions, the first eight AC coefficients in zigzag order, are projected onto a unit vector derived from the key. The scalar projection is dither-modulated with a step tied to the quantisation table at a quality floor of 75, scaled by 4. The implementation uses a fixed set of positions rather than a mask that depends on how close a coefficient sits to a bin edge, because that mask did not survive a JPEG round trip. A few re-encode passes clean residual mismatches. Bits that remain wrong are left for the Reed--Solomon layer. The estimated survival figures stored beside the mode are 0.70, 0.85, and 0.95 for the three armour levels. They are planning numbers in the source, not a new measurement in this report.
+
+The fortress mode is block-average quantisation index modulation. The carrier is the mean of an $8 \times 8$ luminance block. Each payload bit is written onto at least fifteen blocks chosen from a key-seeded order, and extract takes a majority vote. The step is tiered with multipliers 0.3, 0.6, 1.0, and 1.5 according to the block variance, and it is floored near the DC quantisation step of a coarse JPEG table so that a small step is not immediately erased. The source notes that a cover around $512 \times 512$ cannot hold the cryptographic header under this repetition, and that a cover around $1024 \times 1024$ can. The estimated survival figure in the source is 0.92. After a JPEG embed, the facade extracts immediately and raises an error if the payload does not match. A cover that cannot round-trip is not written as a success.
+
+Raw capacity in this facade is reported as $3HWb/8$ for the spatial mode, with the comment that a grayscale paper's figure is about one third of an RGB figure. Comparing a number from this tool with a number from a paper requires that factor.
+
+\subsection{Audio}
+
+Two audio classes operate on 16-bit PCM. Neither is attached to an HTTP route.
+
+Time-domain LSB replaces one to four least significant bits of each sample. The default is one bit and a password-seeded random order, which is the opposite default from the image class. The frame is the version-1 header, AES-GCM, and CRC-32. Capacity is the sample count times the bits per sample, in bytes, minus the 14-byte header. The metrics for this carrier are signal-to-noise ratio and bit error rate. SNR is the ratio of signal power to the power of the difference, in decibels. The module's own comment is that one or two bits per sample keep that ratio high, and that the point of the class is a zero bit-error extract on a lossless WAV or FLAC carrier. A lossy audio encoder would remove the bits, just as JPEG removes spatial LSB.
+
+The frequency-domain class avoids an overlapping spectrogram, because a magnitude edit there does not correspond to a real signal and does not survive an inverse transform followed by a second transform. It cuts the audio into non-overlapping blocks, default length 1024, takes a real FFT, and quantises magnitudes from 4\,kHz to 16\,kHz at 44.1\,kHz. The QIM step defaults to $4 \times 10^{-3}$. The source records that a step near $2 \times 10^{-3}$ already gave a clean round trip in the author's checks. Phase is kept, the inverse transform returns to 16-bit samples, and extract reads the same magnitude parity.
+
+These audio results are properties claimed by the module comments and checked by unit tests of round-trip behaviour. They are not rows in the image benchmark used in Section~\ref{sec:eval}.
+
+\subsection{Links and invisible characters}
+
+The URL embedder hides bits in the order of query parameters. A query with $n$ distinct parameters has $n!$ orders, so it can carry $\lfloor \log_2(n!) \rfloor$ bits. Six parameters carry $\lfloor \log_2(720) \rfloor = 9$ bits. Eight carry 15 bits. The class asks for at least six parameters and treats a single permutation as the whole channel. After the version-1 frame and AES-GCM, a useful secret is larger than a typical URL can hold. The method is a demonstration that order is a channel, not a way to hide a document. The URL still looks like a URL. Parameter order is often preserved by a copy and is sometimes rewritten by an analytics gateway, which would destroy the message.
+
+The zero-width embedder inserts characters that have no visible glyph. The alphabet is U+200B, U+200C, U+200D, and U+FEFF, four characters, so each insertion carries two bits. Capacity is estimated as two bits for every three visible characters, minus the header. A 14-byte header is 112 bits and therefore 56 of these characters. The analyzer's text detector counts the same four characters and ignores a run shorter than eight, so a single accidental invisible character is not a detection. A header-sized run is. As with the URL method, the cipher and the CRC sit in front of the channel. The channel itself is the Unicode values, and any editor that strips them will erase the payload while leaving the visible sentence unchanged.
+
+\subsection{What every carrier shares}
+
+Every carrier in this section uses the same password handling: PBKDF2-HMAC-SHA256, AES-256-GCM, a 16-byte salt, a 12-byte nonce, and a 16-byte tag. The short 14-byte frame is the same wherever a writer still builds it by hand. The version-2 container is the one the image pipeline uses. Each writer is a last stage, not a second encryption stacked on the PNG writer.
+
+Older measurement files also contain video rows. Those rows are reported in Section~\ref{sec:eval} as results from an earlier harness. The pipeline described here ends at image, audio, and text.

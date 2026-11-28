@@ -1,14 +1,13 @@
 """
 Tests for the preset-aware capacity calculator (modules/capacity/).
 
-Covers image + video capacity across ALL presets (>=3 each), the JPEG
+Covers image capacity across ALL presets (>=3), the JPEG
 quality-factor scaling from libjpeg, monotonic capacity ordering, and the
 expected result-shape the API/UI depend on.
 """
 import math
 import os
 import sys
-import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -17,9 +16,7 @@ import pytest
 
 from modules.capacity import (
     image_capacity,
-    video_capacity,
     IMAGE_PRESETS,
-    VIDEO_PRESETS,
     CompressionPreset,
 )
 from modules.capacity.presets import scaled_luma_table, JPEG_LUMA_Q, TEXT_COMPRESSION_RATIO
@@ -167,94 +164,3 @@ def test_image_capacity_grayscale_input():
     gray = rng.integers(0, 256, (128, 128), dtype=np.uint8)
     caps = image_capacity(gray)
     assert len(caps) == 3
-
-
-# --------------------------------------------------------------------------
-# Video capacity
-# --------------------------------------------------------------------------
-
-@pytest.fixture(scope="module")
-def sample_video():
-    cv2 = pytest.importorskip("cv2")
-    rng = np.random.default_rng(1)
-    tmp = tempfile.NamedTemporaryFile(suffix=".mp4", delete=False)
-    tmp.close()
-    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-    vw = cv2.VideoWriter(tmp.name, fourcc, 25.0, (320, 240))
-    assert vw.isOpened(), "OpenCV could not open an mp4 writer"
-    for _ in range(75):  # 3 s @ 25 fps
-        vw.write(rng.integers(0, 256, (240, 320, 3), dtype=np.uint8))
-    vw.release()
-    yield tmp.name
-    os.unlink(tmp.name)
-
-
-def test_video_capacity_returns_all_presets(sample_video):
-    caps = video_capacity(sample_video)
-    assert len(caps) == len(VIDEO_PRESETS) >= 3
-    assert {c["id"] for c in caps} == {"light", "standard", "heavy"}
-
-
-def test_video_capacity_result_shape(sample_video):
-    caps = video_capacity(sample_video)
-    for c in caps:
-        for key in (
-            "id", "target_crf", "expected_ber", "technique",
-            "survivability_description",
-            "max_bytes_per_minute_text_message",
-            "max_bytes_per_minute_text_file",
-            "max_bytes_image",
-            "compression_preset", "text_compression_factor",
-        ):
-            assert key in c, f"missing {key}"
-        assert c["max_bytes_per_minute_text_message"] >= 0
-        assert c["max_bytes_per_minute_text_file"] >= c["max_bytes_per_minute_text_message"]
-
-
-def test_video_capacity_no_compression_does_not_apply_2_5x(sample_video):
-    # NO_COMPRESSION => factor 1.0: the per-minute TEXT_FILE rate equals the
-    # TEXT_MESSAGE rate (no DEFLATE gain), never the legacy 2.5x inflation.
-    caps = video_capacity(sample_video, compression_preset=CompressionPreset.NO_COMPRESSION)
-    for c in caps:
-        assert c["compression_preset"] == "no_compression"
-        assert c["text_compression_factor"] == 1.0
-        assert (
-            c["max_bytes_per_minute_text_file"]
-            == c["max_bytes_per_minute_text_message"]
-        )
-
-
-def test_video_capacity_chat_preset_capacity_gte_no_compression(sample_video):
-    none = {c["id"]: c for c in video_capacity(sample_video, compression_preset=CompressionPreset.NO_COMPRESSION)}
-    for chat in (CompressionPreset.CHAT_STANDARD, CompressionPreset.CHAT_HD):
-        chat_caps = {c["id"]: c for c in video_capacity(sample_video, compression_preset=chat)}
-        for cid, c in chat_caps.items():
-            assert c["text_compression_factor"] == TEXT_COMPRESSION_FACTOR_CHAT
-            assert (
-                c["max_bytes_per_minute_text_file"]
-                >= none[cid]["max_bytes_per_minute_text_file"]
-            ), f"{chat} {cid} under-caps NO_COMPRESSION"
-
-
-def test_video_capacity_monotonic_by_preset(sample_video):
-    caps = {c["id"]: c for c in video_capacity(sample_video)}
-    assert (
-        caps["light"]["max_bytes_per_minute_text_message"]
-        >= caps["standard"]["max_bytes_per_minute_text_message"]
-        >= caps["heavy"]["max_bytes_per_minute_text_message"]
-    )
-    assert (
-        caps["light"]["expected_ber"]
-        <= caps["standard"]["expected_ber"]
-        <= caps["heavy"]["expected_ber"]
-    )
-
-
-def test_video_capacity_duration_hint_scales_per_minute_totals(sample_video):
-    # The per-minute rate is independent of duration; image (whole-clip) grows.
-    base = {c["id"]: c for c in video_capacity(sample_video)}
-    longer = {c["id"]: c for c in video_capacity(sample_video, duration_sec_hint=120.0)}
-    for pid in ("light", "standard", "heavy"):
-        assert (
-            longer[pid]["max_bytes_image"] > base[pid]["max_bytes_image"]
-        )

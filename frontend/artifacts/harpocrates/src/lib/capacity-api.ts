@@ -10,14 +10,11 @@
  *
  * Phase 1 (fast cover detection):
  * - Payload-type options are derived CLIENT-SIDE from the cover modality
- *   (image -> [text, text-file, image]; video -> [text, text-file, image]) so step 02
+ *   (image -> [text, text-file, image]) so step 02
  *   renders immediately — no payload-analyzing network gate.
  * - Raster image capacity (PNG/BMP/JPEG/WebP/GIF) is computed CLIENT-SIDE
  *   (instant, exact spatial-LSB model from `stego/capacity.ts`); JPEG is
  *   treated as a pixel raster that will be saved as PNG.
- * - Video capacity still hits the server, but results are CACHED keyed by
- *   `kind|format|size|header16hash`, requests are ABORTABLE, and video probes
- *   get a 10s client-side timeout (`CapacityTimeoutError`).
  *
  * The single user-facing ``preset`` axis (LOSSLESS | CHAT_STANDARD | CHAT_HD)
  * is forwarded as a query param so the returned caps reflect the preset-aware
@@ -28,8 +25,7 @@
  * `CompressionPreset` shape (so the Encode page's preset picker and live
  * capacity check keep working unchanged), converting the server enum
  * (`TEXT_MESSAGE|TEXT_FILE|IMAGE`) to the UI's payload ids
- * (`text|text-file|image`) and, for video, per-minute rates into absolute bytes
- * using the cover's duration.
+ * (`text|text-file|image`).
  */
 import {
   stegoCapacity,
@@ -51,14 +47,6 @@ export class CapacityError extends Error {
     super(message);
     this.name = "CapacityError";
     this.status = status;
-  }
-}
-
-/** Raised when a video capacity probe exceeds the client-side timeout. */
-export class CapacityTimeoutError extends CapacityError {
-  constructor() {
-    super("Capacity check timed out — you can still try to encode (the server re-verifies fit).");
-    this.name = "CapacityTimeoutError";
   }
 }
 
@@ -94,29 +82,14 @@ function isSpatialCover(drop: DropFile): boolean {
  * Convert one server preset into the UI's CompressionPreset, filling
  * `maxBytesForPayload` for every payload id the cover supports.
  *
- * Image presets expose absolute byte caps directly. Video presets expose
- * per-minute text rates (scaled here by the clip duration) plus an absolute
- * whole-clip image cap.
+ * Image presets expose absolute byte caps directly.
  */
-function toUiPreset(
-  preset: PresetCapacity,
-  coverKind: "image" | "video",
-  durationSec: number,
-): CompressionPreset {
-  const minutes = durationSec > 0 ? durationSec / 60 : 0;
-
-  const maxBytesForPayload: Record<PayloadType, number> =
-    coverKind === "image"
-      ? {
-          text: nn(preset.max_bytes_text_message),
-          "text-file": nn(preset.max_bytes_text_file),
-          image: nn(preset.max_bytes_image),
-        }
-      : {
-          text: Math.floor(nn(preset.max_bytes_per_minute_text_message) * minutes),
-          "text-file": Math.floor(nn(preset.max_bytes_per_minute_text_file) * minutes),
-          image: nn(preset.max_bytes_image),
-        };
+function toUiPreset(preset: PresetCapacity): CompressionPreset {
+  const maxBytesForPayload: Record<PayloadType, number> = {
+    text: nn(preset.max_bytes_text_message),
+    "text-file": nn(preset.max_bytes_text_file),
+    image: nn(preset.max_bytes_image),
+  };
 
   return {
     id: preset.id,
@@ -202,11 +175,9 @@ async function fetchAnalysis(
   payloadType: PayloadType,
   signal?: AbortSignal,
 ): Promise<CoverAnalysis> {
-  const coverKind: "image" | "video" = drop.kind === "video" ? "video" : "image";
   const res = await callCapacity(drop, payloadType, signal);
-  const durationSec = drop.durationSec ?? 0;
-  const presets = res.presets.map((p) => toUiPreset(p, coverKind, durationSec));
-  return { cover: drop, presets, payloadTypes: payloadTypesFor(coverKind) };
+  const presets = res.presets.map((p) => toUiPreset(p));
+  return { cover: drop, presets, payloadTypes: payloadTypesFor("image") };
 }
 
 /** Instant client-side spatial capacity for raster image covers. */
@@ -225,48 +196,23 @@ async function spatialAnalysisWithDims(drop: DropFile): Promise<CoverAnalysis> {
   return spatialAnalysis(drop, decoded.width, decoded.height);
 }
 
-const VIDEO_TIMEOUT_MS = 10_000;
-
-/** Abort ``target`` when any of ``signals`` aborts (one-time listeners). */
-function linkAbort(target: AbortController, signals: (AbortSignal | undefined)[]) {
-  const onAbort = () => target.abort();
-  for (const s of signals) s?.addEventListener("abort", onAbort, { once: true });
-}
-
 /**
- * Server capacity probe for video covers. Video gets a 10s client-side
- * timeout (the server full-decodes the clip to count I-frames): on timeout the
- * fetch is aborted and ``CapacityTimeoutError`` is raised so the page can keep
- * Encode enabled and let the server re-verify fit at encode time.
+ * Server capacity probe for a cover that is not a raster image.
+ * Abortable via ``opts.signal``.
  */
 async function networkAnalysis(
   drop: DropFile,
   opts?: { signal?: AbortSignal },
 ): Promise<CoverAnalysis> {
-  if (drop.kind !== "video") {
-    return fetchAnalysis(drop, "text", opts?.signal);
-  }
-  const timeout = new AbortController();
-  const timer = setTimeout(() => timeout.abort(), VIDEO_TIMEOUT_MS);
-  const combined = new AbortController();
-  linkAbort(combined, [opts?.signal, timeout.signal]);
-  try {
-    return await fetchAnalysis(drop, "text", combined.signal);
-  } catch (err) {
-    if (timeout.signal.aborted) throw new CapacityTimeoutError();
-    throw err;
-  } finally {
-    clearTimeout(timer);
-  }
+  return fetchAnalysis(drop, "text", opts?.signal);
 }
 
 /**
  * Analyze a cover: payload options (client-side) + capacity.
  *
- * Raster images -> instant client-side spatial model, no network. Video ->
- * one cached server call (abortable via ``opts.signal``); video probes get a
- * 10s client-side timeout surfaced as ``CapacityTimeoutError``. Successful
- * results are cached keyed by ``kind|format|size|header16hash``; timeouts are not.
+ * Raster images use the instant client-side spatial model. Anything else
+ * makes one cached server call (abortable via ``opts.signal``). Successful
+ * results are cached keyed by ``kind|format|size|header16hash``.
  */
 export async function analyzeCover(
   drop: DropFile,
@@ -281,13 +227,7 @@ export async function analyzeCover(
   if (cached) return cached;
 
   const promise = networkAnalysis(drop, opts);
-  cache.set(
-    key,
-    promise.catch((err) => {
-      if (err instanceof CapacityTimeoutError) cache.delete(key);
-      throw err;
-    }),
-  );
+  cache.set(key, promise);
   return cache.get(key)!;
 }
 

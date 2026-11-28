@@ -1,0 +1,54 @@
+\section{Application, interface, and deployment}
+\label{sec:app}
+
+\subsection{Screens}
+
+The interface has a home page and three tools. The home page states what the tool will do in a few lines: the payload is encrypted, the output is a PNG, the interaction is a file drop, and extraction is a second drop of that PNG. The navigation entries are Encode, Decode, and Analyze. A small banner appears when the browser reports that it is offline. The banner says that PNG work can continue and that server endpoints cannot.
+
+Encode asks for a cover, a payload, a password, and a preset. The payload is a typed message, a text file, or an image. Decode asks for the stego file and the password. Analyze asks for a file or a pasted string and does not ask for a password. Errors from the API are shown as the server's message. The server attaches a code, such as a capacity miss or an empty upload, so the client can distinguish a user mistake from a transport failure.
+
+There is no account screen, no history, and no gallery of previous covers. Each request stands alone. That matches the service, which does not write the upload to a database.
+
+\subsection{Who does the work}
+
+Table~\ref{tab:where} splits the work between the browser and the API as the client is written today.
+
+\begin{table}[ht]
+\centering
+\caption{Where each user action runs.}
+\label{tab:where}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}p{8.3cm}@{}}
+\toprule
+Action & Where it runs \\
+\midrule
+Encode a raster image & In the browser. The cover is decoded to RGB, the container is built, one-bit LSB is written, and a PNG is returned. A JPEG cover is rasterised first. \\
+Unclassified cover & The image-encode route, which also writes a PNG by LSB. \\
+Decode a PNG or BMP & In the browser: read the LSBs, check the frame, open the container. \\
+Decode a JPEG & The image-decode route, which tries the DCT-QIM extractor. \\
+Capacity & The capacity route, with the payload type and the cover file. \\
+Analyze & The analyze route, with a file or a text field. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A normal encode from the screen follows the lossless spatial settings of the pipeline: one bit per channel, compression only when it shrinks the payload, the Reed--Solomon code on, and a PNG at the end. The preset name travels with the result. Decode of a JPEG continues into the block writer described in Section~\ref{sec:image}, so a JPEG produced by that writer still opens.
+
+\subsection{Routes and limits}
+
+All stego routes sit under \texttt{/api/stego}. Health sits at \texttt{/api/healthz}. The encode routes return \texttt{image/png}. Decode returns JSON: payload type, container version, file name, MIME type, a Base64 payload, and a compressed flag. Analyze returns the verdict, the media kind, the suspected modes, every detector record, the not-tested list, and the legacy score objects.
+
+Uploads over 256\,MiB are rejected. An empty upload is rejected. A cover that Pillow cannot decode is rejected. A container that does not fit returns a capacity code and a sentence that includes both lengths, so the user can see the container size next to the budget. A decode that finds no frame returns a no-payload code. A decode that finds a frame and then fails the password, the code, or the digest returns a recovery-failed code. The handler for these errors is one exception type, rendered as a detail string and a code. That keeps the client from parsing tracebacks.
+
+Response headers on a server encode expose the metric names to the browser. Cross-origin JavaScript cannot read a custom header unless the server lists it. The CORS middleware lists the PSNR, SSIM, BER, container-size, iteration, residual-bit, block-count, and preset headers.
+
+\subsection{Deployment}
+
+The frontend build is a static directory. The host rewrite sends every path to \texttt{index.html}, and Wouter picks the screen. There is no server-side render step and no image processing on that host.
+
+The API process is Uvicorn, loaded as \texttt{app.main:app}, bound to the platform port. The health check path is \texttt{/api/healthz}. Python is pinned to 3.11.11 in the host file. CORS origins default to allowing any origin when the variable is unset. A production deployment that is reachable on the public internet would set the allow-list and would put authentication and a smaller upload limit in front of the process. The code comments say the same thing. The report does not describe an authentication scheme that has not been built.
+
+The generated OpenAPI client is how the decode screen talks to the API. Encode through the server uses \texttt{fetch} because the generated client keeps the blob and drops the headers, and the screen wants the headers when they exist. Browser encode does not need them.
+
+\subsection{Failure in front of the user}
+
+A capacity error, a bad password, and an unsupported file are shown as the server's message. Encode progress moves through building the container and writing the bits. A superseded request can be aborted so a slow response does not overwrite a newer one. The offline banner does not disable the PNG buttons. It names the half of the system that is missing. Encode and decode of PNG files can be demonstrated from the static bundle alone. Analysis, JPEG extraction, and the server-side capacity breakdown need the API process.

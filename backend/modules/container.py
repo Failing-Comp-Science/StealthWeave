@@ -121,7 +121,7 @@ class CompressionPreset(enum.Enum):
 
     This is the *first-class* blueprint consumed by ``build_container`` when the
     ``compress`` argument is given as a preset object, and by the capacity
-    calculators (``image_capacity`` / ``video_capacity``) so TEXT_FILE capacity
+    calculators (``image_capacity``) so TEXT_FILE capacity
     never silently assumes a compression ratio the channel will not apply.
 
     Each preset carries:

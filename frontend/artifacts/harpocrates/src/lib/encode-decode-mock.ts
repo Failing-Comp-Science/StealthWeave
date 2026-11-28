@@ -40,13 +40,12 @@ export const UNIFIED_PRESETS: UnifiedPreset[] = [
     id: "LOSSLESS",
     label: "Lossless",
     description:
-      "For pendrives, disks, LAN, archives and direct file copies — maximum capacity with byte-exact extraction. Image covers (PNG, BMP, JPEG, WebP, GIF) use lossless spatial LSB and always download as PNG. Video uses CRF 18 (near-lossless).",
+      "For pendrives, disks, LAN, archives and direct file copies — maximum capacity with byte-exact extraction. Image covers (PNG, BMP, JPEG, WebP, GIF) use lossless spatial LSB and always download as PNG.",
     engineTier: "light",
     compressionPolicyLabel: "DEFLATE (IF SMALLER)",
     warnings: [
       "Byte-exact extraction is expected when the file is copied without re-encoding.",
       "NOT guaranteed to survive: WhatsApp, Messenger, social media, any lossy re-encode.",
-      "H.264 output is near-lossless (CRF 18), not mathematically lossless.",
     ],
   },
 ];
@@ -59,7 +58,7 @@ export function getUnifiedPresetLabel(id: string): string {
  * Map the LOSSLESS preset onto the engine tier the /api/stego/capacity
  * response reports. Raster image covers ride the lossless spatial (LSB)
  * engine, which is preset-independent: the response carries only the
- * `lossless_high_capacity` row. Video resolves onto the "light" tier (CRF18).
+ * `lossless_high_capacity` row.
  */
 export function unifiedPresetToTierId(preset: string, tierIds: string[]): string | null {
   if (tierIds.includes("lossless_high_capacity")) return "lossless_high_capacity";
@@ -140,15 +139,13 @@ export function getPayloadTypeIcon(type: PayloadType) {
 /**
  * Classify an embed/extract algorithm id into a user-facing MODE label.
  * Distinguishes the lossless client-side spatial engine (image_lsb) from the
- * transform-domain server engine (image_dct_qim / video_dct_qim).
+ * transform-domain server engine (image_dct_qim).
  */
 export function getEngineModeLabel(algorithm: string): string {
   switch (algorithm) {
     case "image_lsb":
       return "SPATIAL / LSB (CLIENT, LOSSLESS)";
     case "image_dct_qim":
-      return "TRANSFORM / DCT-QIM (SERVER)";
-    case "video_dct_qim":
       return "TRANSFORM / DCT-QIM (SERVER)";
     default:
       return algorithm.toUpperCase() || "UNKNOWN";

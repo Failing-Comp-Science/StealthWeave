@@ -55,11 +55,11 @@ const EMPTY_COPY: Record<Mode, { idleTitle: string; readyTitle: string; idleBody
     note: "PNG/BMP extraction runs locally in your browser — JPEG uses the local API",
   },
   analyze: {
-    idleTitle: "The pixels will speak.",
-    readyTitle: "The pixels will speak.",
-    idleBody: "Drop an image and we will look for this app’s HSTG LSB header, then run chi-square, sample pairs, RS, and sequential Weighted Stego.",
-    readyBody: "Drop an image and we will look for this app’s HSTG LSB header, then run chi-square, sample pairs, RS, and sequential Weighted Stego.",
-    note: "HSTG header + classical detectors — a flag is not proof of a specific hidden file",
+    idleTitle: "The carrier will speak.",
+    readyTitle: "The carrier will speak.",
+    idleBody: "Drop an image, or paste text. The suite matches the carrier. A flag is not proof of a specific hidden file.",
+    readyBody: "Drop an image, or paste text. The suite matches the carrier. A flag is not proof of a specific hidden file.",
+    note: "Untested modes stay listed — a clean result is not clearance for them",
   },
 };
 

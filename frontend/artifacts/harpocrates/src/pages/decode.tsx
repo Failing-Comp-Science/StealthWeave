@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight, Check, Copy, Download, ExternalLink, FileText, Image as ImageIcon,
-  Plus, ScanLine, TriangleAlert,
+  Plus, RotateCw, ScanLine, TriangleAlert,
 } from "lucide-react";
 import { FileDropZone, type DropFile } from "@/components/instrument/file-drop-zone";
 import { PasswordInput } from "@/components/instrument/password-input";
@@ -13,12 +13,7 @@ import { formatBytes } from "@/lib/format";
 import { getEngineModeLabel, getPayloadTypeLabel } from "@/lib/encode-decode-mock";
 import type { ExtractProgress, ExtractResult } from "@/lib/encode-decode-mock";
 import { runExtract, StegoApiError } from "@/lib/stego-api";
-
-const ERROR_TITLE: Record<string, string> = {
-  wrong_password: "Wrong password",
-  corrupted: "Corrupted or incompatible file",
-  unsupported_preset: "Unsupported preset",
-};
+import { formatStegoError, type FormattedError } from "@/lib/error-messages";
 
 function isHtmlPayload(result: ExtractResult): boolean {
   const mime = (result.mimeType || result.fileBlob?.type || "").toLowerCase();
@@ -36,7 +31,7 @@ export default function DecodePage() {
   const [phase, setPhase] = useState<ExtractProgress["stage"]>("idle");
   const [progress, setProgress] = useState<ExtractProgress | null>(null);
   const [result, setResult] = useState<ExtractResult | null>(null);
-  const [error, setError] = useState<{ title: string; message: string } | null>(null);
+  const [error, setError] = useState<FormattedError | null>(null);
   const [copied, setCopied] = useState(false);
   const payloadUrlRef = useRef<string | null>(null);
   const decodeId = useRef(0);
@@ -50,8 +45,9 @@ export default function DecodePage() {
   const revokePayloadUrl = () => { if (payloadUrlRef.current) { URL.revokeObjectURL(payloadUrlRef.current); payloadUrlRef.current = null; } };
 
   const rejectFile = (reason: string) => {
-    setError({ title: "Unsupported file", message: reason });
-    toast({ variant: "destructive", title: "Unsupported file", description: reason });
+    const formatted = formatStegoError(new Error(reason));
+    setError(formatted);
+    toast({ variant: "destructive", title: formatted.title, description: reason });
   };
 
   const selectStego = (file: DropFile) => {
@@ -97,10 +93,9 @@ export default function DecodePage() {
       if (decodeId.current !== reqId) return;
       setResult(null); setProgress(null); revokePayloadUrl();
       setPhase("error");
-      const message = err instanceof Error ? err.message : "Extraction failed";
-      const title = err instanceof StegoApiError && /wrong key|password|decrypt/i.test(message) ? ERROR_TITLE.wrong_password : "Extraction failed";
-      setError({ title, message });
-      toast({ variant: "destructive", title, description: message });
+      const formatted = formatStegoError(err);
+      setError(formatted);
+      toast({ variant: "destructive", title: formatted.title, description: formatted.message });
     } finally {
       if (decodeAbort.current === controller) decodeAbort.current = null;
     }
@@ -139,16 +134,16 @@ export default function DecodePage() {
       />
       <div className="tool-layout">
         <div className="tool-form">
-          {/* 01 — Stego file (image OR video, auto-detected) */}
+          {/* 01 — Stego image */}
           <FileDropZone
             selected={stego}
             onSelect={selectStego}
             onClear={clearStego}
             onReject={rejectFile}
             headline="Bring the carrier back"
-            subline="Select the image or video that holds a hidden layer."
+            subline="Select the image that holds a hidden layer."
             cta="Drop the encoded file here"
-            kinds={["image", "video"]}
+            kinds={["image"]}
             testIdPrefix="stego"
             stepNumber="01"
             inputTestId="input-stego-decode"
@@ -166,20 +161,58 @@ export default function DecodePage() {
             <Alert variant="destructive" className="tool-alert" data-testid="error-decode">
               <TriangleAlert size={15} />
               <AlertTitle>{error.title}</AlertTitle>
-              <AlertDescription>{error.message}</AlertDescription>
+              <AlertDescription>
+                <p>{error.message}</p>
+                {error.actionableHint && (
+                  <p className="form-hint" style={{ marginTop: 6, fontSize: "11px", opacity: 0.9 }}>
+                    Tip: {error.actionableHint}
+                  </p>
+                )}
+              </AlertDescription>
             </Alert>
           )}
 
           {/* 03 — Action + determinate progress */}
           {!running && phase !== "done" && (
             <div className="action-row">
-              <button className="button button-primary action-button" disabled={!canDecode} onClick={runDecode} data-testid="button-decode">
-                <ScanLine size={16} /> Extract payload from carrier <ArrowRight size={15} />
+              <button
+                className="button button-primary action-button"
+                disabled={!canDecode || running}
+                onClick={runDecode}
+                aria-label="Extract payload from carrier"
+                aria-busy={running}
+                data-testid="button-decode"
+              >
+                {running ? (
+                  <><span className="button-loader" /> Extracting payload…</>
+                ) : (
+                  <><ScanLine size={16} /> Extract payload from carrier <ArrowRight size={15} /></>
+                )}
               </button>
               {error && (
-                <button className="button button-ghost reset-button" onClick={reset} data-testid="button-reset-decode">
-                  <Plus size={15} /> Start over
-                </button>
+                <div style={{ display: "flex", gap: 10, width: "100%", marginTop: 6 }}>
+                  {error.isRetryable && (
+                    <button
+                      className="button button-secondary"
+                      style={{ flex: 1 }}
+                      disabled={!stego || running}
+                      onClick={runDecode}
+                      aria-label="Retry extraction"
+                      data-testid="button-retry-decode"
+                    >
+                      <RotateCw size={14} /> Retry extraction
+                    </button>
+                  )}
+                  <button
+                    className="button button-ghost reset-button"
+                    style={{ flex: 1, marginTop: 0 }}
+                    onClick={reset}
+                    aria-label="Start over"
+                    data-testid="button-reset-decode"
+                  >
+                    <Plus size={15} /> Start over
+                  </button>
+                </div>
               )}
             </div>
           )}
@@ -301,7 +334,7 @@ function DecodeResult({
           { label: "ENCRYPTION", value: result.encrypted ? "AES-256-GCM" : "NONE" },
           { label: "KDF", value: result.encrypted ? "PBKDF2 / SHA-256 / 100k" : "N/A" },
         ]}
-        note="MODE distinguishes the lossless client-side spatial engine (image_lsb) from the transform-domain server engine (video_dct_qim, and leftover JPEG DCT-QIM files). PNG/BMP (and new JPEG→PNG encodes) extract in the browser; a JPEG file still goes to the server in case it is a legacy DCT carrier. Compression mode is read from the container's FLAG_COMPRESSED header bit after extraction."
+        note="MODE distinguishes the lossless client-side spatial engine (image_lsb) from leftover JPEG DCT-QIM files. PNG/BMP (and new JPEG→PNG encodes) extract in the browser; a JPEG file still goes to the server in case it is a legacy DCT carrier. Compression mode is read from the container's FLAG_COMPRESSED header bit after extraction."
       />
     </div>
   );

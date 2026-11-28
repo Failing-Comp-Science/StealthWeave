@@ -2,10 +2,8 @@
  * Robust client-side file classification (Harpocrates).
  *
  * The old detector trusted only `file.type` (the browser MIME), which is often
- * empty or inconsistent (drag-drop, `.mov` with no type, renamed files) and
- * silently dropped anything it did not recognise. That made a failed video
- * encode appear to "poison" the next image selection: if the next file's MIME
- * came back empty it was ignored with no feedback.
+ * empty or inconsistent (drag-drop, renamed files) and silently dropped anything
+ * it did not recognise.
  *
  * This module treats MIME + extension as HINTS and uses the file's actual
  * signature (magic bytes) as the source of truth where practical:
@@ -15,21 +13,20 @@
  *   BMP   42 4D
  *   GIF   47 49 46 38            (GIF87a/GIF89a)
  *   WEBP  52 49 46 46 .. .. .. .. 57 45 42 50   (RIFF....WEBP)
- *   WebM/Matroska  1A 45 DF A3   (EBML)
- *   MP4/MOV family validates the ISO-BMFF `ftyp` box at offset 4.
+ *   WAV   52 49 46 46 .. .. .. .. 57 41 56 45   (RIFF....WAVE)
  *
- * Image and video classification are kept separate from the payload TEXT type.
+ * Image classification is kept separate from the payload TEXT type.
  * An unknown/ambiguous file is REJECTED with a clear, user-facing reason
  * instead of being silently treated as an image.
  */
 
-export type Modality = "image" | "video" | "text";
+export type Modality = "image" | "audio" | "text";
 
 export interface ClassifyResult {
   ok: boolean;
   /** The resolved modality when ok. */
   modality?: Modality;
-  /** A concrete format token, e.g. "png" | "mp4" | "webm" | "jpeg" | "text". */
+  /** A concrete format token, e.g. "png" | "jpeg" | "wav" | "text". */
   format?: string;
   /** A user-facing reason when not ok. */
   reason?: string;
@@ -69,25 +66,13 @@ function sniffSignature(head: Uint8Array): { modality: Modality; format: string 
   if (startsWith(head, [0x47, 0x49, 0x46, 0x38])) return { modality: "image", format: "gif" };
   if (startsWith(head, [0x52, 0x49, 0x46, 0x46]) && asciiAt(head, 8, "WEBP"))
     return { modality: "image", format: "webp" };
-
-  // --- videos ---
-  if (startsWith(head, [0x1a, 0x45, 0xdf, 0xa3]))
-    return { modality: "video", format: "webm" }; // WebM/Matroska (EBML)
-  // ISO Base Media File Format: an `ftyp` box at offset 4 (MP4/MOV/M4V…).
-  if (asciiAt(head, 4, "ftyp")) {
-    const brand = String.fromCharCode(head[8] || 0, head[9] || 0, head[10] || 0, head[11] || 0);
-    const format = /qt/i.test(brand) ? "mov" : "mp4";
-    return { modality: "video", format };
-  }
-  // Some MOV files start with other atoms (moov/mdat/free/wide/skip).
-  for (const atom of ["moov", "mdat", "free", "skip", "wide"]) {
-    if (asciiAt(head, 4, atom)) return { modality: "video", format: "mov" };
-  }
+  if (startsWith(head, [0x52, 0x49, 0x46, 0x46]) && asciiAt(head, 8, "WAVE"))
+    return { modality: "audio", format: "wav" };
   return null;
 }
 
 const IMAGE_EXT = /\.(png|jpe?g|webp|bmp|gif)$/i;
-const VIDEO_EXT = /\.(mp4|webm|mov|mkv|m4v|ogv|avi)$/i;
+const AUDIO_EXT = /\.(wav|wave)$/i;
 const TEXT_EXT = /\.(txt|md|markdown|html?|json|csv|log|xml|yaml|yml)$/i;
 
 /** Extension/MIME hint (used as a fallback and for the text modality). */
@@ -98,9 +83,8 @@ function hintModality(file: File): { modality: Modality; format: string } | null
     const m = name.match(IMAGE_EXT);
     return { modality: "image", format: m ? m[1].replace("jpeg", "jpg") : "image" };
   }
-  if (mime.startsWith("video/") || VIDEO_EXT.test(name)) {
-    const m = name.match(VIDEO_EXT);
-    return { modality: "video", format: m ? m[1] : "video" };
+  if (mime.startsWith("audio/") || AUDIO_EXT.test(name)) {
+    return { modality: "audio", format: "wav" };
   }
   if (
     mime.startsWith("text/") ||
@@ -115,7 +99,7 @@ function hintModality(file: File): { modality: Modality; format: string } | null
 
 const MODALITY_LABEL: Record<Modality, string> = {
   image: "an image (PNG, JPG, WEBP, BMP)",
-  video: "a video (MP4, WEBM, MOV)",
+  audio: "a WAV file",
   text: "a text file (TXT, MD, HTML, JSON, CSV)",
 };
 
@@ -125,7 +109,7 @@ const MODALITY_LABEL: Record<Modality, string> = {
  * Precedence:
  *   1. If a binary signature is recognised, it wins (MIME/extension can lie).
  *      When the signature's modality is not in `allowed`, reject with a clear
- *      message ("This looks like a video; drop an image here").
+ *      message ("This looks like a WAV; drop an image here").
  *   2. Otherwise fall back to the MIME/extension hint (this is how TEXT files,
  *      which have no reliable magic, are classified).
  *   3. Otherwise reject as unsupported/ambiguous — never silently guess image.

@@ -1,0 +1,518 @@
+HOW TO USE THIS FILE
+====================
+1. Open Z.ai → GLM Slide / Poster Agent (slide mode, not poster).
+2. If the UI has a page-count control, set it to 40.
+3. Copy everything BELOW the line “===== PASTE INTO Z.AI FROM HERE =====” and paste it as one message.
+4. Ask the agent for native PowerPoint: PPTX (or PPT). Do not accept an HTML page.
+5. Z.ai currently often exports PDF; PPTX is listed as coming soon. PDF is acceptable if PPTX is unavailable. HTML is not.
+
+===== PASTE INTO Z.AI FROM HERE =====
+
+Create a 40-slide technical lecture deck as a native PowerPoint file (.pptx). If PPTX export is unavailable, export PPT or PDF slides. NEVER generate an HTML page, a web app, a React site, a Markdown file, or a single long poster.
+
+Do not search the web. Do not invent other steganography products, papers, constants, or APIs. Use ONLY the facts in this prompt. This deck documents ONE real project: Harpocrates.
+
+============================================================
+OUTPUT + FORMAT
+============================================================
+- Exactly 40 slides. Number them 01 through 40 in a tiny monospace footer. Do not merge, skip, or add slides.
+- Widescreen 16:9.
+- Dense theory lecture that a reader can study without a speaker. 5–9 bullets per content slide, or a labelled diagram plus 3–5 bullets. No empty “thank you / questions” filler. Slide 40 is a closing recap, not applause.
+- Every technical claim must come from this prompt. If a number is given, print it. If a number is not given, do not invent one.
+- Academic / portfolio tone. Precise. Calm. Not a startup pitch. Not a crime tutorial. Not “how to evade detection in the wild.”
+- Diagrams on slides 08, 13, 15, 16, 21, 27, 29, 31 (architecture, pipelines, dual ECC, video stack, closed loop, presets). Use boxes and arrows, not clip-art.
+
+============================================================
+VISUAL THEME — MATCH THE HARPOCRATES APP EXACTLY
+============================================================
+This is not generic “cyber neon.” It is a dark instrument UI: quiet, editorial, slightly ecclesiastical. Clone the product chrome.
+
+COLOUR TOKENS (use these hex values, nowhere else as primaries):
+- Ink background:        #090909
+- Card / panel:          #0c0b0b  and  #110c0e
+- Raised card:           #140d0f
+- Warm paper text:       #f0ebe2
+- Dim body text:         #8f8581
+- Secondary text:        #cfc3b9
+- Hairline / divider:    rgba(215, 186, 178, 0.16)  ≈ #d7bab2 at 16%
+- Crimson (primary):     #c72c45
+- Crimson bright:        #e14b61
+- Gold (marks, icons):   #d5a76a
+- Status green (tiny):   #83a06b   and  #8ca36e
+- Error wash:            rgba(120, 25, 40, 0.14) with border #5d2b33
+- Ambient glow:          radial gradient at top-right, rgba(102, 14, 28, 0.15) fading to #090909
+- Scan / data-path red:  rgba(225, 75, 97, 0.75)
+
+TYPOGRAPHY:
+- Display titles: Instrument Serif (fallback Georgia), weight 400, tight tracking, slightly condensed. Large titles like the app hero: editorial serif, not bold sans.
+- One word of a title MAY be crimson-bright italic (the app does this with CONCEAL).
+- Body: DM Sans (fallback Helvetica), 13–16 pt equivalent, warm paper colour.
+- Labels, kickers, footers, constants, code, API paths: Space Mono (fallback Courier), 8–11 pt, letter-spacing ~0.12–0.18em, UPPERCASE for kickers.
+- Kickers look like: “PRIVATE INSTRUMENT / 001” with a 25px crimson hairline to the left, colour #e14b61.
+
+CHROME ON EVERY SLIDE:
+- Top-left: small gold circle outline (1px, gold #d5a76a) containing a simple orbit/ring icon, then the word HARPOCRATES in 11px DM Sans, letter-spacing 0.2em, uppercase, paper colour.
+- Top-right: tiny monospace “LOCAL / PRIVATE” with a 5px green status dot #83a06b.
+- Bottom-left: “quiet tools for loud times” in Instrument Serif italic, dim.
+- Bottom-right: slide number 01–40 in Space Mono, dim, plus “NO SERVER · NO TRACE · NO COMPROMISE” only on title and closing slides.
+- Thin 1px hairline under the top bar (white at 10% opacity).
+- Corners slightly sharp (2–8px radius). No glassmorphism, no 3D mock iPhones, no stock photos of hackers, no Matrix green, no comic icons.
+
+LAYOUT RHYTHM:
+- Title slides: huge serif headline, one crimson word, short serif tagline, lots of ink.
+- Theory slides: kicker (mono crimson) → serif H1 → 2-column (diagram | bullets) or stacked bullets.
+- Tables: dark rows #110c0e, hairline borders #38272a, header text gold or crimson-bright, values in Space Mono.
+- Feature cards: 1px hairline grid, background #0c0b0b, gold icon top-left, serif h3, dim 11px body — like the app feature-grid.
+- Numbered ritual steps: circle 27px with 1px border #61343a and crimson-bright numeral, as in the Encode UI.
+
+============================================================
+WHAT HARPOCRATES IS (SOURCE OF TRUTH)
+============================================================
+Harpocrates is a steganography research / portfolio platform: hide, extract, and (for images) statistically analyze secret data inside ordinary media. Named after the Hellenistic god of silence and secrecy (finger to the lips). Product language: “The Art of Concealed Communication.” Hero: “CONCEAL what matters.” Footer: “quiet tools for loud times.” Status: LOCAL / PRIVATE.
+
+It is academic / portfolio software, not a production SaaS. No user accounts. No API authentication. Deployments would need edge auth and upload limits. Own code is for academic/portfolio use.
+
+Primary UX (React app): Encode, Decode, Analyze.
+- Raster images: spatial LSB embedding happens in the browser (Web Worker). Matches the “nothing leaves this device” claim for still images.
+- Video encode/decode, capacity probe, and Analyze hit a Python FastAPI backend.
+- Audio stego and link/text stego exist as library modules with tests, not first-class UI.
+- PDF covers are NOT supported.
+
+Shared wire format: HSTG (“Harpocrates STeGo”). Frontend TypeScript and Python are byte-compatible.
+
+============================================================
+ARCHITECTURE + STACK
+============================================================
+Layout:
+  frontend/artifacts/harpocrates  — React 19 + Vite + TypeScript ~5.9 + Tailwind + shadcn/Radix + Framer Motion + Lucide + Wouter + TanStack Query + Recharts. Crypto via Web Crypto API (AES-GCM + PBKDF2). Custom RS + zlib in src/lib/stego/. Playwright e2e.
+  frontend/artifacts/api-server   — Express 5 scaffold (mostly GET /api/healthz).
+  backend/                        — Python 3.9, FastAPI 0.109, Uvicorn, Pydantic 2.
+  backend/modules/                — working engines (image, audio, video, link, capacity, steganalysis, container, crypto).
+  evaluation/                     — corpus, benchmarks, reports.
+  message/                        — classroom-safe demo payload.
+
+Backend media: NumPy, Pillow, SciPy, scikit-image, PyAV 13.1 (libx264). OpenCV is lazy-imported only, to avoid dual-FFmpeg crashes with PyAV. Audio deps: librosa, soundfile, pydub. Crypto: cryptography (AES-256-GCM + PBKDF2-HMAC-SHA256). ECC: reedsolo RS(255,223). Tests: pytest. Celery/Redis/SQLAlchemy/Postgres appear in requirements but are not central to the current UX.
+
+Hybrid privacy:
+  Image raster encode → client HSTG v2 + LSB → PNG.
+  Video + capacity + analyze → HTTP → FastAPI /api/stego/* and /api/steganalysis/*.
+
+============================================================
+HSTG CONTAINER
+============================================================
+MAGIC = ASCII bytes HSTG.
+
+v1: fixed 14-byte PayloadHeader (legacy). Analyze can scan sequential LSBs for an unencrypted HSTG v1 header.
+
+v2: rich self-describing container. Fixed 50-byte big-endian header, then two variable UTF-8 fields (filename, mime):
+
+  offset  field                 size
+  0       MAGIC b"HSTG"          4
+  4       VERSION (=2)           1
+  5       FLAGS                  1   bitfield
+  6       PAYLOAD_TYPE           1   0=TEXT_MESSAGE 1=TEXT_FILE 2=IMAGE
+  7       ECC_SCHEME             1   0=NONE 1=RS(255,223)
+  8       COMPRESSION_PRESET     1   0=light 1=standard 2=heavy
+  9       RESERVED               1   =0
+  10      PAYLOAD_SIZE_BYTES     4   original size, u32, pre-compress/pre-ECC
+  14      FILENAME_LEN           2   u16
+  16      MIME_LEN               2   u16
+  18      SHA256                 32  of ORIGINAL payload bytes
+  50      FILENAME               var UTF-8 (empty for TEXT_MESSAGE)
+  ..      MIME_TYPE              var UTF-8
+
+Flags: FLAG_ENCRYPTED=0x01, FLAG_COMPRESSED=0x02, FLAG_ECC=0x04.
+
+ENCODE order (build_container):
+  raw payload
+    → SHA-256(raw) stored in header
+    → optional zlib DEFLATE level 9, only if it shrinks (FLAG_COMPRESSED)
+    → Reed-Solomon RS(255,223) encode (FLAG_ECC)
+    → pack 50-byte header + filename + mime + coded body
+    → optional AES-256-GCM over the WHOLE container (FLAG_ENCRYPTED)
+
+DECODE order (parse_container): decrypt → unpack header → RS decode → inflate if flagged → check PAYLOAD_SIZE and SHA-256 of recovered bytes.
+
+Compression: opt-out. compress=False skips DEFLATE; payload goes straight into RS. FLAG_COMPRESSED tells the extractor; no extra parameter. Capacity model uses TEXT_COMPRESSION_FACTOR_CHAT = 1.35 (median DEFLATE ratio on the synthetic corpus) for CHAT_* presets. LOSSLESS models ratio 1.0 and measures the exact serialized container at encode time.
+
+============================================================
+CRYPTO
+============================================================
+Module: SteganoCrypto (Python cryptography library; browser uses Web Crypto).
+
+- Cipher: AES-256-GCM (authenticated encryption). Wrong password → GCM auth failure, not silent garbage.
+- KDF: PBKDF2-HMAC-SHA256, 100_000 iterations, 32-byte key.
+- Blob layout: [salt:16][nonce:12][ciphertext || tag:16] → 44 bytes overhead.
+- Integrity: container SHA-256 of original payload. v1 also used CRC32.
+- Password gates the container. It does NOT scramble video carrier positions.
+- Image LSB may use a password-seeded PRNG for pixel visit order.
+- Upload limit: 256 MiB.
+- No API auth.
+
+============================================================
+REED-SOLOMON AND WHY TWO LAYERS
+============================================================
+RS(255,223) over GF(256): n=255, k=223, nsym=32, t=16 symbols per block.
+
+AES-GCM fails on ANY bit flip. Therefore channel ECC MUST sit OUTSIDE the encrypted container for lossy carriers (JPEG DCT-QIM and video).
+
+Channel layer (modules.capacity._channel), shared by JPEG and video engines:
+  1. RS(255,223)-encode the container bytes.
+  2. Frame behind FRAMING_BITS = 128 bits: LENGTH_COPIES = 4 interleaved copies of a u32 little-endian length. Top two bits of the length field carry a QIM delta code. Frameable deltas: {1.0, 2.0, 4.0}.
+  3. Extractor majority-votes the four copies, RS-decodes, then parse_container.
+
+So: container RS protects payload after decrypt; channel RS + 128-bit framing protect the ciphertext on the lossy channel.
+
+============================================================
+IMAGE STEGO
+============================================================
+Production UX: spatial LSB on RGB, 1–3 bits per channel, sequential or random visit order. Output is always PNG (lossless). Exact fit vs spatial_container_budget(H, W, bpc). Client path: embedContainerLsb of the HSTG v2 bytes.
+
+Library: S-UNIWARD-inspired adaptive LSB using a Sobel cost map (image_stego/adaptive.py) — not the primary UI path.
+
+JPEG / compressed-domain (legacy encode; still used for JPEG extract and the capacity family): 8×8 block DCT + QIM on mean mid-band AC magnitude parity. Closed-loop re-encode with Pillow until extract matches, MAX_ITERS=100. Citations in the capacity model: JPEG T.81 Annex K, IJG quality scaling, F5 / OutGuess / Fridrich JPEG steganalysis.
+
+Image derates: TAU_TEXTURE=6, SHRINKAGE_RETENTION=0.85.
+
+============================================================
+VIDEO STEGO (PRIMARY RESEARCH ENGINE)
+============================================================
+Files: backend/modules/video_stego/engine.py and _codec.py.
+
+Codec:
+- Decode with PyAV. I-frames from frame.key_frame.
+- Re-encode: libx264, yuv420p, preset fast, gop_size = G, max_b_frames = 2 (0 if GOP=1), sc_threshold=0 (disable scene-cut I-frames so the I-grid is deterministic).
+- GOP G = median keyframe spacing of the cover, clamped [1, 300]. Fallback DEFAULT_GOP_SECONDS = 2.0.
+- Optional audio stream copied from cover.
+- Output I-frames at display indices 0, G, 2G, … so embed and extract see the same grid.
+
+Embedding model:
+- Work on BT.601 Y′ (luma) of I-frames only.
+- 8×8 block DCT. ONE bit per block (BITS_PER_BLOCK=1, REPETITIONS=1).
+- QIM on mean mid-band AC magnitude: round(F/δ) mod 2.
+- Mid-band: zigzag positions ZMIN=3 … ZMAX=29 (DC and extreme AC excluded). Need MIN_AC_MID ≥ 3 carriers above TINY=1e-3.
+- Snap by raising magnitudes (water-fill), cap _WATER_CAP=40.
+- INTERLEAVE=8: consecutive payload bits land at least 8 blocks apart so a localized burst hits isolated bits that RS can correct.
+- DELTA_BY_CRF: CRF 18 → δ=2.0; CRF 23 → δ=4.0; CRF 28 → δ=4.0. Delta is self-described in the 128-bit frame.
+- Closed loop: after each pass, re-encode at preset CRF, decode, rebuild extractor pool, re-snap carriers that do not read back. MAX_ITERS=8, PLATEAU_PATIENCE=3. Residual vs channel RS budget; framing bits must be protectable. Ship only a verified MP4.
+- Geometric carrier pool: every eligible 8×8 of every I-frame, interleaved raster, Fisher–Yates shuffled with FIXED seed 0x9E3779B97F4A7C15. Password does NOT scramble positions. Wrong password fails at AES-GCM, not at a scrambled bit order. Pool is content-independent, so it is stable across embed iterations.
+
+============================================================
+UNIFIED PRESETS
+============================================================
+One user-facing axis (frontend sends a single preset id):
+
+  LOSSLESS        — “Lossless”. Pendrive / disk / LAN / archive. No expected downstream lossy re-encode. Capacity modelled at ratio 1.0. Exact container size measured at encode. Ordinary H.264 is NOT mathematically lossless.
+  CHAT_HD         — higher-quality social/chat upload. Intermediate capacity/robustness. No survival guarantee after re-encoding.
+  CHAT_STANDARD   — ordinary social/chat upload. Conservative capacity, more robust carrier parameters. Expects recompression. No survival guarantee.
+
+Legacy mapping (do not change engine behaviour):
+  light  (QF≥90 / CRF≤20)     → LOSSLESS     (video CRF 18)
+  standard (QF 80–89 / CRF 21–25) → CHAT_HD  (video CRF 23)
+  heavy  (QF<80 / CRF>25)     → CHAT_STANDARD (video CRF 28)
+
+CAPACITY_MODEL_VERSION = "2.0". Default if unspecified: LOSSLESS.
+
+============================================================
+AUDIO + LINK (LIBRARY ONLY)
+============================================================
+Audio: time-domain LSB; and non-overlapping rFFT QIM (band ~4–16 kHz, Δ=4e-3). Non-overlap was chosen after overlap-add STFT produced ~50% BER from inconsistency. Not first-class UI.
+
+Link/text: URL query-parameter permutation (capacity log2(N!)); zero-width Unicode embedder using U+200B, U+200C, U+200D, U+FEFF. Not first-class UI.
+
+============================================================
+FRONTEND UX
+============================================================
+Routes: / Manifesto, /encode Encode 01, /decode Decode 02, /analyze Analyze 03.
+
+Encode: drop cover (image or video) → capacity panel → payload type TEXT_MESSAGE | TEXT_FILE | IMAGE → password → unified preset → progress stages → download *-harpocrates.png or .mp4 plus metrics.
+
+Decode: drop stego + password → recovered message or file. HTML payload can open in a tab. Demo payload in message/ is a safe HTML page titled along the lines of “THIS IS HOW HACKERS GET YOU” — to show that media does not execute code; the risk is tricking someone into opening extracted bytes.
+
+Analyze: images only. Classical LSB detectors + sequential Weighted Stego curve chart. Verdict LSB SUSPECTED or LIKELY CLEAN.
+
+============================================================
+STEGANALYSIS
+============================================================
+Detectors on decoded RGB:
+- Progressive chi-square
+- Sample pair analysis (SPA)
+- RS-analysis
+- Primary Sets
+- Sequential Weighted Stego (Ker) — reimplemented from Ker’s papers, not copied from Aletheia
+- Scan for this app’s unencrypted HSTG v1 header in sequential LSBs
+
+Combined verdict: HSTG header, or sequential WS, or two quantitative detectors (SPA+RS threshold ≥ 0.15). Short typed messages often miss WS but still carry the header. JPEG quantitative detectors are suppressed to avoid false positives. Offline eval: evaluation/generate_lsb_pairs.py and evaluation/benchmark_sequential_ws.py.
+
+============================================================
+METRICS + API
+============================================================
+Metrics: PSNR, SSIM, SNR, BER, BPP (modules/metrics.py). Video PSNR sampled on ≤60 frames.
+
+Encode response headers include: X-Stego-PSNR, SSIM, BER, Container-Bytes, CRF, Iterations, Residual-Bits, Blocks-*, Preset.
+
+REST (FastAPI):
+  GET  /api/healthz
+  GET  /api/healthz/media          PyAV / FFmpeg / cv2 collision guard
+  POST /api/stego/capacity
+  POST /api/stego/encode           unified image|video
+  POST /api/stego/decode
+  POST /api/stego/image/encode
+  POST /api/stego/image/decode
+  POST /api/stego/video/encode
+  POST /api/stego/video/decode
+  POST /api/stego/analyze
+  POST /api/steganalysis/sequential-ws
+
+Errors: StegoError → {detail, code}. Codes include IMAGE_CAPACITY_EXCEEDED, VIDEO_NO_I_FRAMES, VIDEO_CAPACITY_EXCEEDED, DECODE_RECOVERY_FAILED, UPLOAD_TOO_LARGE.
+
+============================================================
+DESIGN DECISIONS / INNOVATIONS TO TEACH
+============================================================
+1. Dual RS layers around AES-GCM (channel ECC before decrypt).
+2. Self-describing QIM delta inside 128-bit interleaved length framing.
+3. Closed-loop embed against the actual JPEG/H.264 re-encode, not an offline model.
+4. Forced GOP + sc_threshold=0 so I-frame grids match on embed and extract.
+5. Geometric (password-independent) video carrier pool so crypto fails cleanly.
+6. Spatial INTERLEAVE=8 for burst resilience.
+7. Sequential WS reimplemented from Ker; app-aware HSTG header scan.
+8. Unified chat vs lossless presets modelled on social recompression reality, without claiming guaranteed survival.
+9. Byte-identical Python ↔ TypeScript HSTG containers.
+10. PyAV-only video stack; OpenCV lazy to avoid dual FFmpeg.
+11. Audio non-overlapping rFFT after diagnosing overlap-add BER.
+
+References studied locally (do not copy GPL/unlicensed code): OpenStego (ideas), VideoSeal MIT (codec patterns), javid-steganography MIT, Aletheia/sealwatch study-only for detector validation. Cite as prior art, not as “we shipped their code.”
+
+============================================================
+SLIDE-BY-SLIDE OUTLINE (FOLLOW EXACTLY)
+============================================================
+
+SLIDE 01 — Title
+Kicker: PRIVATE INSTRUMENT / 001
+Huge serif: CONCEAL what matters. (CONCEAL in crimson-bright)
+Subtitle: Harpocrates — a theory of the whole system
+Serif tagline: The Art of Concealed Communication
+Footer line: 40-slide technical lecture · academic / portfolio · HSTG v2
+
+SLIDE 02 — What this lecture is
+Purpose: explain every layer that makes Encode / Decode / Analyze work — container, crypto, ECC, spatial LSB, DCT-QIM video, presets, capacity, steganalysis.
+Audience: viva, portfolio, internal design review.
+What it is not: a product pitch, a crime playbook, or a survey of other tools.
+Promise: one implementation, named constants, named failure modes.
+
+SLIDE 03 — Why the name
+Harpocrates: Hellenistic god of silence and secrecy (finger to the lips).
+Wire magic HSTG = Harpocrates STeGo.
+Brand voice: quiet tools for loud times; LOCAL / PRIVATE; instrument chrome, not “hacker aesthetic.”
+Silence is the product metaphor: the carrier looks ordinary; the payload is gated by cryptography.
+
+SLIDE 04 — The problem being solved
+Concealed communication inside ordinary media vs cryptography-alone (which is obvious as ciphertext).
+Steganography hides existence; cryptography hides content. Harpocrates does both: HSTG container + AES-256-GCM inside a cover.
+Modalities that matter in this app: still image (private, lossless PNG) and video (lossy H.264, research-grade).
+Constraint: social platforms re-encode; pendrives do not. Presets exist because those worlds differ.
+
+SLIDE 05 — Product surface
+Four routes: Manifesto / Encode 01 / Decode 02 / Analyze 03.
+Payload types for both image and video covers: text message, text file, image.
+Outputs: *-harpocrates.png or *-harpocrates.mp4 plus quality metrics.
+No accounts, no tracking. Classroom demo payload in message/ proves media does not execute code.
+
+SLIDE 06 — Encode / Decode / Analyze as a ritual
+Encode: cover → capacity → payload → password → preset → progress → download.
+Decode: stego + password → message or file (HTML may open in a tab).
+Analyze: image-only statistical suite + WS curve + verdict LSB SUSPECTED / LIKELY CLEAN.
+UI grammar: numbered circular steps, dashed drop-zone, crimson primary button, sticky result panel.
+
+SLIDE 07 — Hybrid privacy model
+Claim in the chrome: “Nothing leaves this device” / NO SERVER · NO TRACE · NO COMPROMISE.
+True for raster image embed: HSTG v2 + LSB in a Web Worker, PNG out.
+Server path: video encode/decode, capacity for video, Analyze.
+Be honest on this slide: the slogan is aspirational for video. Draw client vs FastAPI with two arrows.
+
+SLIDE 08 — System architecture (diagram)
+Boxes: React 19 Vite UI | Express healthz | FastAPI /api/stego/* | modules/* engines | evaluation/
+Arrows: image LSB stays in browser; video/analyze/capacity go to FastAPI.
+Note OpenAPI + Orval clients in frontend/lib. Celery/Postgres are scaffold, not the live path.
+
+SLIDE 09 — Backend stack
+Python 3.9, FastAPI, Pydantic 2, Uvicorn.
+NumPy / Pillow / SciPy / scikit-image / PyAV 13.1 libx264.
+cryptography + reedsolo.
+OpenCV lazy-only: dual FFmpeg load would crash the video path.
+pytest as the contract for engines.
+
+SLIDE 10 — Frontend stack
+React 19, Vite, TypeScript, pnpm workspace, Tailwind, shadcn/Radix, Framer Motion, Wouter, TanStack Query, Recharts.
+Web Crypto = AES-GCM + PBKDF2. Custom RS + zlib in src/lib/stego/ must match Python bytes.
+Playwright e2e. Instrument CSS tokens: ink, paper, crimson, gold, Space Mono kickers.
+
+SLIDE 11 — Shared HSTG philosophy
+One wire format, two runtimes. Extractor needs no side channel except the password and the stego file.
+Self-describing header: type, flags, sizes, SHA-256, filename, mime.
+v1 14-byte header kept for legacy/analyze; v2 is the production container.
+Byte-identical Python ↔ TypeScript is a correctness requirement, not a nicety.
+
+SLIDE 12 — HSTG v1 vs v2
+Table: size, checksum (CRC32 vs SHA-256), ECC, compression flags, encryption wrapping, payload types.
+Why bump: multi-modal payloads, RS, DEFLATE, full-container GCM, filename/mime.
+Analyze still hunts v1 in sequential LSBs because short messages may not trip WS.
+
+SLIDE 13 — HSTG v2 header map (diagram)
+Draw the 50-byte layout as a labelled bar: MAGIC, VERSION, FLAGS, PAYLOAD_TYPE, ECC_SCHEME, COMPRESSION_PRESET, RESERVED, PAYLOAD_SIZE, FILENAME_LEN, MIME_LEN, SHA256, then var fields.
+List flag bits 0x01 / 0x02 / 0x04.
+State: reserved = 0; do not renumber enums (they are the wire).
+
+SLIDE 14 — Payload types and presets in the header
+PayloadType: 0 text message, 1 text file, 2 image.
+EccScheme: 0 none, 1 RS(255,223).
+CompressionPresetId light/standard/heavy recorded so extract knows recovery expectations.
+Empty filename for TEXT_MESSAGE. MIME UTF-8 for files/images.
+
+SLIDE 15 — Container encode pipeline (diagram)
+raw → SHA-256 → [zlib 9 if shrinks] → [RS(255,223)] → header||body → [AES-256-GCM]
+Annotate each FLAG. Stress: compression is opt-out; default “no compression” still produces HSTG v2 with RS + GCM when those flags are set by the engine/preset.
+CHAT text capacity uses 1.35×; LOSSLESS uses 1.0× and measures exact bytes.
+
+SLIDE 16 — Container decode pipeline (diagram)
+GCM decrypt (auth fail = stop) → unpack → RS decode → inflate if FLAG_COMPRESSED → size + SHA-256 check → typed payload.
+Wrong password never “almost works.” Integrity failure is explicit (DECODE_RECOVERY_FAILED family).
+
+SLIDE 17 — AES-256-GCM
+Why GCM: confidentiality + authenticity in one primitive.
+Blob: salt 16 | nonce 12 | ciphertext | tag 16. Overhead 44 bytes.
+Any bit flip after encryption is fatal to GCM — which is why lossy channels need outer ECC.
+No associated data (AAD=None) in SteganoCrypto.encrypt_payload.
+
+SLIDE 18 — PBKDF2 and the password model
+PBKDF2-HMAC-SHA256, 100_000 iterations, 32-byte key.
+Salt is random per encrypt, stored in the blob (not secret).
+Password meaning: gate on the container, not a spatial key for video carriers.
+Image LSB may still password-seed visit order (PRNG). Contrast those two models on this slide.
+
+SLIDE 19 — zlib DEFLATE
+RFC 1951, level 9, applied only if the compressed form is smaller.
+FLAG_COMPRESSED is the only signal the extractor needs.
+1.35 is a conservative median from evaluation/measure_compression.py: small texts barely shrink; large files shrink more, so the model under-claims capacity.
+LOSSLESS does not budget a 1.35 gift.
+
+SLIDE 20 — Reed-Solomon RS(255,223)
+n=255, k=223, nsym=32, t=16 symbols/block, GF(256), reedsolo.
+Container ECC restores payload after decrypt when residual errors remain inside the plaintext coding.
+Not a substitute for GCM. Not Hamming(7,4) (that appears only as a studied MIT reference, javid, not this wire).
+
+SLIDE 21 — Dual ECC and 128-bit framing (diagram)
+Order for JPEG/video:
+  container (maybe GCM) → channel RS(255,223) → 128-bit interleaved length+delta prefix → QIM bits on DCT carriers.
+4 copies of u32 LE length, bit i belongs to copy i%4. Majority vote. Top 2 bits = delta code {1,2,4}.
+If framing dies, the payload is unrecoverable even with ECC. Closed loop therefore treats framing bits as must-protect.
+
+SLIDE 22 — Spatial LSB theory
+Replace least significant bits of RGB. 1–3 bits per channel.
+Human vision is insensitive at low bit planes; statistics are not (see Analyze).
+Sequential vs random (password PRNG) visit order.
+Always emit PNG: JPEG would destroy LSBs.
+Budget: spatial_container_budget(H, W, bpc) must fit the exact container.
+
+SLIDE 23 — Client image path
+Browser: build HSTG v2 → embedContainerLsb → PNG download.
+Server image path may wrap again with v1 header + outer GCM (accounting.py documents this). Be explicit: production UX prefers client.
+Web Worker keeps the UI ritual responsive.
+
+SLIDE 24 — Adaptive LSB (library)
+S-UNIWARD-inspired costs via Sobel map: hide in textured regions, spare flats.
+Not the primary Encode UI. Exists for research completeness beside naive LSB.
+Derates TAU_TEXTURE=6, SHRINKAGE_RETENTION=0.85 in capacity thinking.
+
+SLIDE 25 — JPEG DCT-QIM
+8×8 DCT. Hide in mid-band AC, not DC, not highest AC.
+QIM: snap mean |AC| to a parity of δ.
+Closed loop: embed → Pillow JPEG re-encode → extract → repeat, MAX_ITERS=100.
+Legacy encode; still the extract path for JPEG covers and the shared capacity family with video.
+
+SLIDE 26 — Why mid-band
+DC carries most visual energy (blocking if touched). High AC dies first under quantization.
+Zigzag 3..28 is the survival band under H.264 / JPEG quantizers (video uses ZMIN=3, ZMAX=29).
+Need MIN_AC_MID ≥ 3 coefficients above 1e-3 or the block is not a carrier.
+
+SLIDE 27 — Video engine overview (diagram)
+Cover MP4 → PyAV decode → I-grid → DCT-QIM on Y′ I-frames → libx264 CRF re-encode → verify extract → iterate ≤8 → ship MP4.
+Audio copied through. No scene-cut I-frames (sc_threshold=0). GOP from cover median, clamp 1..300, else 2.0 seconds.
+
+SLIDE 28 — H.264 parameters that make extract possible
+yuv420p, preset fast, forced GOP, max_b_frames 2 (0 if GOP=1).
+I-frames at 0, G, 2G, … in the SHIPPED file, not merely in the cover.
+CRF 18 / 23 / 28 map to unified LOSSLESS / CHAT_HD / CHAT_STANDARD.
+PSNR sampled on ≤60 frames. Patterns studied from Meta VideoSeal (MIT), not copied as neural watermarking.
+
+SLIDE 29 — QIM on video blocks + interleave (diagram)
+1 bit / 8×8. round(F/δ) mod 2. Water-fill raise, cap 40.
+INTERLEAVE=8: order (raster % 8, raster) so consecutive bits are spatially separated.
+REPETITIONS=1: closed loop + geometric pool make one carrier per bit enough; RS absorbs residual.
+DELTA_BY_CRF table on the slide.
+
+SLIDE 30 — Geometric pool vs password
+Fisher–Yates with fixed seed 0x9E3779B97F4A7C15.
+Extractor rebuilds the pool from the stego video’s own I-frames. Nothing stored.
+Password-independent on purpose: authentication failure is cryptographic, not a random walk through the wrong blocks.
+Contrast with image LSB random walk.
+
+SLIDE 31 — Closed-loop acceptance (diagram)
+Do not trust an offline H.264 model. After every snap: encode, decode, rebuild pool, measure residual.
+MAX_ITERS=8, PLATEAU_PATIENCE=3. Residual above RS budget = hard fail (VIDEO_CAPACITY / recovery errors).
+Ship only if the extractor of the shipped file would succeed, including framing bits.
+
+SLIDE 32 — Video extract
+Decode I-frames → rebuild geometric pool → read QIM parities → deframe 128 bits → majority length+delta → channel RS → parse_container.
+If GOP/scene-cut were not forced, grids would desynchronize and this would look like random BER.
+
+SLIDE 33 — Unified presets
+Table of LOSSLESS / CHAT_HD / CHAT_STANDARD: intent, DEFLATE policy, video CRF, JPEG QF band, survival language (“no guarantee after chat recompression”).
+Legacy aliases: light/standard/heavy, LOCAL_HIGH_CAPACITY, lossless_high_capacity.
+Precedence: explicit unified id, then legacy mapping, then default LOSSLESS.
+CAPACITY_MODEL_VERSION 2.0.
+
+SLIDE 34 — Capacity accounting
+Exact pre-embed fit. accounting.py itemizes header, RS expansion, GCM 44 B, framing 128 bits, DEFLATE factor.
+POST /api/stego/capacity returns a matrix; UI shows remaining budget. Video capacity may timeout; encode still re-checks.
+Errors: IMAGE_CAPACITY_EXCEEDED, VIDEO_CAPACITY_EXCEEDED, VIDEO_NO_I_FRAMES.
+
+SLIDE 35 — Audio library (theory only)
+Time LSB on samples. rFFT QIM in 4–16 kHz, Δ=4e-3, NON-overlapping blocks.
+Overlap-add STFT was rejected after ~50% BER from analysis/synthesis inconsistency.
+Not in the primary UI; tested as a module.
+
+SLIDE 36 — Link / text library (theory only)
+URL query permutation: payload in the ordering of N parameters, capacity log2(N!).
+Zero-width characters: U+200B, U+200C, U+200D, U+FEFF.
+Invisible in many UI fonts; brittle under sanitizers. Not in the primary UI. PDF is unsupported.
+
+SLIDE 37 — Steganalysis suite
+Chi-square, SPA, RS, Primary Sets, sequential Weighted Stego (Ker), HSTG v1 header scan.
+Verdict logic: header OR WS OR (SPA and RS ≥ 0.15).
+JPEG quantitative detectors suppressed (false positives).
+Honest limit: this is classical LSB analysis of this app’s raster prefix, not a universal oracle.
+
+SLIDE 38 — Metrics and the HTTP contract
+PSNR / SSIM / SNR / BER / BPP.
+Response headers listed in this prompt.
+Endpoint table (healthz, media health, capacity, encode/decode unified + image + video, analyze, sequential-ws).
+256 MiB upload cap. No auth — say so.
+
+SLIDE 39 — What we actually built (design decisions)
+Use a 2-column card grid of the 11 innovations listed above (dual RS, self-describing δ, closed loop, forced GOP, geometric pool, interleave, Ker WS reimplementation, unified presets, byte-identical HSTG, PyAV-only, non-overlap audio).
+One line each. No new claims.
+
+SLIDE 40 — Limits, ethics, close
+Limits: chat presets do not guarantee survival; video is not mathematically lossless; Analyze is image LSB-oriented; audio/link are libraries; no PDF; slogan vs server video.
+Ethics: academic/portfolio; third-party licenses (OpenStego GPLv2 ideas-only; Aletheia study-only; VideoSeal/javid MIT patterns). Do not present this as a tool for covert crime.
+Close on brand: HARPOCRATES / quiet tools for loud times. Recap one sentence: a byte-compatible HSTG v2 stack — AES-GCM + dual RS — with private PNG LSB and a closed-loop I-frame DCT-QIM video engine.
+
+============================================================
+FINAL CONSTRAINTS
+============================================================
+- Native PPTX (or PPT / PDF slides). Not HTML.
+- Exactly 40 slides, theme tokens above, facts only from this prompt.
+- No stock “hacker in a hoodie.” No green terminal fetish. Crimson, gold, ink, paper.
+- Title serif, labels mono, body sans — like the app.
+- Begin generation now.

@@ -1,0 +1,166 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{microtype}
+\usepackage{setspace}
+\setstretch{1.05}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+
+\setlist[itemize]{topsep=0.35em,itemsep=0.2em,leftmargin=1.4em}
+\setlist[enumerate]{topsep=0.35em,itemsep=0.2em,leftmargin=1.4em}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyfoot[L]{\small Harpocrates}
+\fancyfoot[R]{\small \thepage}
+\renewcommand{\headrulewidth}{0pt}
+\renewcommand{\footrulewidth}{0.3pt}
+\fancypagestyle{plain}{%
+  \fancyhf{}%
+  \fancyfoot[L]{\small Harpocrates}%
+  \fancyfoot[R]{\small \thepage}%
+  \renewcommand{\headrulewidth}{0pt}%
+  \renewcommand{\footrulewidth}{0.3pt}%
+}
+
+\hypersetup{
+  pdftitle={Harpocrates: a project report},
+  pdfauthor={Harpocrates project report}
+}
+
+\title{Harpocrates}
+\author{}
+\date{}
+
+\begin{document}
+
+\pagenumbering{roman}
+
+\section*{Abstract}
+\addcontentsline{toc}{section}{Abstract}
+
+Harpocrates hides a message or a file inside an ordinary image, and later recovers the same bytes with the same password. The work runs as one lossless pipeline. The cover is read, the payload is checked against the room in that cover, and the payload is packed into a single container. That container is sealed with AES-256-GCM under a key derived from the password, then written into the image. The write uses one least-significant bit per colour sample and saves a PNG, so the bits that were written are the bits that come back.
+
+The container is called HSTG. It records what kind of payload was hidden, how long it was, and a SHA-256 digest of the original bytes. A Reed--Solomon code sits inside the same container, marked by a flag so extraction can undo it. A short outer header, protected by a CRC-32 checksum, tells the reader how many bits to collect. Analysis inspects the finished picture, or a piece of text, and reports whether a known hiding method appears to be present. It does not need the password, and it does not return the hidden bytes.
+
+The same container and the same cipher are reused for a sound file, a URL, or a line of text. The picture path itself stays lossless: one bit per channel, saved as PNG. This report follows that pipeline from the dropped file to the recovered message.
+
+\vspace{0.6em}
+\noindent\textbf{Keywords:} steganography, AES-256-GCM, PBKDF2, SHA-256, Reed--Solomon, LSB, steganalysis.
+
+\clearpage
+\tableofcontents
+\listoffigures
+\listoftables
+
+\section*{Abbreviations}
+\addcontentsline{toc}{section}{Abbreviations}
+
+\begin{center}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}ll@{\hspace{1.6em}}ll@{}}
+\toprule
+Short form & Meaning & Short form & Meaning \\
+\midrule
+AES & Advanced Encryption Standard & LSB & Least significant bit \\
+API & Application programming interface & MIME & Media type beside a file name \\
+BER & Bit error rate & PBKDF2 & Password-Based Key Derivation Function 2 \\
+BPP & Bits per pixel & PNG & Portable Network Graphics \\
+CRC & Cyclic redundancy check & PSNR & Peak signal-to-noise ratio \\
+FFT & Fast Fourier transform, used by the audio stage & RGB & Red, green, and blue channels \\
+ECC & Error-correcting code & RS & Reed--Solomon; also regular/singular \\
+GCM & Galois/Counter Mode & SHA & Secure Hash Algorithm \\
+HMAC & Hash-based message authentication code & SNR & Signal-to-noise ratio \\
+HSTG & Container magic bytes (\texttt{HSTG}) & SPA & Sample-pair analysis \\
+KDF & Key-derivation function & SSIM & Structural similarity index \\
+PCM & Pulse-code audio samples & WS & Weighted stego \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\newpage
+\pagenumbering{arabic}
+\setcounter{page}{1}
+
+\input{chap01-intro}
+\input{chap02-phases}
+\input{chap03-stack}
+\input{chap04-crypto}
+\input{chap05-image}
+\input{chap06-engines}
+\input{chap07-steganalysis}
+\input{chap08-application}
+\input{chap09-evaluation}
+\input{chap10-conclusion}
+
+\begin{thebibliography}{99}
+\footnotesize
+\setlength{\itemsep}{0.2em}
+\setlength{\parsep}{0pt}
+
+\bibitem{nistgcm}
+M.~Dworkin,
+``Recommendation for Block Cipher Modes of Operation: Galois/Counter Mode (GCM) and GMAC,''
+NIST Special Publication 800-38D, 2007.
+
+\bibitem{nistkdf}
+M.~S.~Turan, E.~Barker, W.~Burr, and L.~Chen,
+``Recommendation for Password-Based Key Derivation, Part 1: Storage Applications,''
+NIST Special Publication 800-132, 2010.
+
+\bibitem{fips180}
+NIST,
+``Secure Hash Standard (SHS),''
+FIPS PUB 180-4, 2015.
+
+\bibitem{reedsolomon}
+I.~S.~Reed and G.~Solomon,
+``Polynomial codes over certain finite fields,''
+\textit{Journal of the Society for Industrial and Applied Mathematics}, vol.~8, no.~2, pp.~300--304, 1960.
+
+\bibitem{westfeld}
+A.~Westfeld and A.~Pfitzmann,
+``Attacks on steganographic systems,''
+in \textit{Information Hiding}, LNCS 1768, Springer, 2000, pp.~61--76.
+
+\bibitem{fridrichrs}
+J.~Fridrich, M.~Goljan, and R.~Du,
+``Reliable detection of LSB steganography in color and grayscale images,''
+in \textit{Proc.\ ACM Workshop on Multimedia and Security}, 2001, pp.~27--30.
+
+\bibitem{spa}
+S.~Dumitrescu, X.~Wu, and Z.~Wang,
+``Detection of LSB steganography via sample pair analysis,''
+\textit{IEEE Transactions on Signal Processing}, vol.~51, no.~7, pp.~1995--2007, 2003.
+
+\bibitem{kerws}
+A.~D.~Ker,
+``A weighted stego image detector for sequential LSB replacement,''
+technical report, Department of Computer Science, University of Oxford.
+The sequential estimator in this project follows that formula and the later revision with R.~B\"ohme.
+
+\bibitem{uniward}
+V.~Holub and J.~Fridrich,
+``Designing steganographic distortion using directional filters,''
+in \textit{IEEE International Workshop on Information Forensics and Security}, 2013.
+
+\bibitem{fastapi}
+S.~Ram\'irez,
+\textit{FastAPI}, software, \url{https://fastapi.tiangolo.com/}.
+
+\bibitem{react}
+Meta Platforms,
+\textit{React}, software, \url{https://react.dev/}.
+
+\end{thebibliography}
+
+\end{document}

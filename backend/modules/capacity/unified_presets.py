@@ -47,7 +47,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Dict, List, Optional
 
-from .presets import IMAGE_PRESETS, VIDEO_PRESETS
+from .presets import IMAGE_PRESETS
 
 #: Capacity model version for the unified registry (bump when the model changes).
 CAPACITY_MODEL_VERSION = "2.0"
@@ -79,15 +79,6 @@ def _tier_for_image_qf(qf: int) -> UnifiedPresetId:
     if qf >= 90:
         return UnifiedPresetId.LOSSLESS
     if qf >= 80:
-        return UnifiedPresetId.CHAT_HD
-    return UnifiedPresetId.CHAT_STANDARD
-
-
-def _tier_for_video_crf(crf: int) -> UnifiedPresetId:
-    """Map a legacy CRF onto the unified preset (light<=20, standard<=25)."""
-    if crf <= 20:
-        return UnifiedPresetId.LOSSLESS
-    if crf <= 25:
         return UnifiedPresetId.CHAT_HD
     return UnifiedPresetId.CHAT_STANDARD
 
@@ -125,16 +116,13 @@ class UnifiedPreset:
     id: UnifiedPresetId
     label: str
     description: str
-    supported_modalities: List[str]           # ["image", "video"]
+    supported_modalities: List[str]           # ["image"]
     payload_compression_policy: str           # "deflate_if_smaller"
     image_algorithm: str                      # "spatial_lsb" | "block_dct_qim"
-    video_algorithm: str                      # "iframe_dct_qim"
     bits_per_channel: int                     # LSB planes (spatial engine)
     bits_per_coefficient: int                 # DCT/QIM bits per usable slot
-    frame_keyframe_policy: str                # "iframe_grid"
     qim_strength: float                       # QIM delta (JPEG engine)
     jpeg_quality: int                         # DCT-QIM target QF (JPEG covers)
-    video_crf: int                            # H.264 target CRF (video covers)
     image_derate: float                       # reliability derate at jpeg_quality
     output_format_policy: str                 # "preserve_cover_format"
     expected_downstream_transformation: str
@@ -152,20 +140,17 @@ UNIFIED_PRESETS: Dict[UnifiedPresetId, UnifiedPreset] = {
             "For pendrives, disks, LAN, archives and direct file copies — "
             "maximum capacity with byte-exact extraction. PNG/BMP covers use "
             "lossless spatial LSB embedding in the browser; JPEG covers use the "
-            "highest DCT quality (QF 95); video uses CRF 18 (near-lossless). "
+            "highest DCT quality (QF 95). "
             "No social-media robustness margins. The file extracts perfectly "
             "when copied without re-encoding."
         ),
-        supported_modalities=("image", "video"),
+        supported_modalities=("image",),
         payload_compression_policy="deflate_if_smaller",
         image_algorithm="spatial_lsb",
-        video_algorithm="iframe_dct_qim",
         bits_per_channel=1,
         bits_per_coefficient=1,
-        frame_keyframe_policy="iframe_grid",
         qim_strength=2.0,
         jpeg_quality=95,
-        video_crf=18,
         image_derate=1.0,
         output_format_policy="preserve_cover_format",
         expected_downstream_transformation="none (byte-exact file copy)",
@@ -175,7 +160,6 @@ UNIFIED_PRESETS: Dict[UnifiedPresetId, UnifiedPreset] = {
         warnings=(
             "Byte-exact extraction is expected when the file is copied without re-encoding.",
             "NOT guaranteed to survive: WhatsApp, Messenger, social media, any lossy re-encode.",
-            "H.264 output is near-lossless (CRF 18), not mathematically lossless.",
         ),
     ),
     UnifiedPresetId.CHAT_STANDARD: UnifiedPreset(
@@ -183,19 +167,16 @@ UNIFIED_PRESETS: Dict[UnifiedPresetId, UnifiedPreset] = {
         label="Chat Standard",
         description=(
             "For ordinary social/chat uploads. Conservative payload capacity "
-            "with more robust carrier parameters (JPEG QF 75 / CRF 28); "
+            "with more robust carrier parameters (JPEG QF 75); "
             "downstream resizing and recompression are expected."
         ),
-        supported_modalities=("image", "video"),
+        supported_modalities=("image",),
         payload_compression_policy="deflate_if_smaller",
         image_algorithm="block_dct_qim",
-        video_algorithm="iframe_dct_qim",
         bits_per_channel=1,
         bits_per_coefficient=1,
-        frame_keyframe_policy="iframe_grid",
         qim_strength=1.0,
         jpeg_quality=75,
-        video_crf=28,
         image_derate=0.4,
         output_format_policy="preserve_cover_format",
         expected_downstream_transformation="social/chat recompression (~Q60-70)",
@@ -213,19 +194,16 @@ UNIFIED_PRESETS: Dict[UnifiedPresetId, UnifiedPreset] = {
         label="Chat HD",
         description=(
             "For higher-quality social/chat uploads. Intermediate capacity and "
-            "robustness (JPEG QF 85 / CRF 23). Still does not guarantee "
+            "robustness (JPEG QF 85). Still does not guarantee "
             "survival after re-encoding."
         ),
-        supported_modalities=("image", "video"),
+        supported_modalities=("image",),
         payload_compression_policy="deflate_if_smaller",
         image_algorithm="block_dct_qim",
-        video_algorithm="iframe_dct_qim",
         bits_per_channel=1,
         bits_per_coefficient=1,
-        frame_keyframe_policy="iframe_grid",
         qim_strength=1.0,
         jpeg_quality=85,
-        video_crf=23,
         image_derate=0.6,
         output_format_policy="preserve_cover_format",
         expected_downstream_transformation="higher-quality chat upload (~Q80-85)",
@@ -261,18 +239,16 @@ class ResolvedPresetConfig:
     """
     preset_id: UnifiedPresetId
     label: str
-    modality: str                          # "image" | "video"
-    carrier_format: str                    # e.g. "png" | "jpeg" | "mp4"
+    modality: str                          # "image"
+    carrier_format: str                    # e.g. "png" | "jpeg"
     payload_type: str                      # e.g. "TEXT_MESSAGE" | "IMAGE"
-    engine: str                            # "spatial_lsb" | "jpeg_dct_qim" | "video_iframe_dct_qim"
+    engine: str                            # "spatial_lsb"
     payload_compression_policy: str        # "deflate_if_smaller"
     compression_requested: bool
     bits_per_channel: int
     bits_per_coefficient: int
-    frame_keyframe_policy: str
     qim_strength: float
     jpeg_quality: int
-    video_crf: int
     image_derate: float
     text_compression_factor: float
     output_format_policy: str
@@ -328,8 +304,8 @@ def resolve_preset(
         preset_id: unified preset id (``LOSSLESS`` | ``CHAT_STANDARD`` |
             ``CHAT_HD``) or a legacy alias (``light``/``standard``/``heavy``,
             ``chat_standard``/``chat_hd``/``lossless_high_capacity``).
-        modality: "image" | "video".
-        carrier_format: the cover's concrete format, e.g. "png", "jpeg", "mp4"
+        modality: "image".
+        carrier_format: the cover's concrete format, e.g. "png", "jpeg"
             (drives the engine selection).
         payload_type: container payload type ("TEXT_MESSAGE" | "TEXT_FILE" |
             "IMAGE").
@@ -347,21 +323,14 @@ def resolve_preset(
     fmt = (carrier_format or "").strip().lower()
     ptype = (payload_type or "").strip().upper()
 
-    if mod not in ("image", "video"):
-        raise ValueError(f"Unsupported modality '{modality}'. Expected image | video.")
-    if mod == "video" and fmt not in {"mp4", "webm", "mov", "mkv", "m4v", "ogv", "avi"}:
-        raise ValueError(f"Unsupported video format '{carrier_format}'.")
-    if mod == "image" and fmt not in {"png", "bmp", "jpeg", "jpg", "webp", "gif"}:
+    if mod != "image":
+        raise ValueError(f"Unsupported modality '{modality}'. Expected image.")
+    if fmt not in {"png", "bmp", "jpeg", "jpg", "webp", "gif"}:
         raise ValueError(f"Unsupported image format '{carrier_format}'.")
     if ptype not in {"TEXT_MESSAGE", "TEXT_FILE", "IMAGE"}:
         raise ValueError(f"Unsupported payload type '{payload_type}'.")
 
-    # Engine selection is FORMAT-driven for video; all still-image formats
-    # use spatial LSB (JPEG is decoded to pixels and saved as PNG).
-    if mod == "video":
-        engine = "video_iframe_dct_qim"
-    else:
-        engine = "spatial_lsb"
+    engine = "spatial_lsb"
 
     if compression_requested is None:
         compression_requested = True  # every preset policy is "deflate_if_smaller"
@@ -378,10 +347,8 @@ def resolve_preset(
         compression_requested=compression_requested,
         bits_per_channel=preset.bits_per_channel,
         bits_per_coefficient=preset.bits_per_coefficient,
-        frame_keyframe_policy=preset.frame_keyframe_policy,
         qim_strength=preset.qim_strength,
         jpeg_quality=preset.jpeg_quality,
-        video_crf=preset.video_crf,
         image_derate=preset.image_derate,
         text_compression_factor=UNIFIED_TEXT_COMPRESSION_FACTOR[preset.id],
         output_format_policy=preset.output_format_policy,
@@ -407,23 +374,13 @@ def legacy_qf_to_unified(qf: int) -> UnifiedPresetId:
     return _tier_for_image_qf(int(qf))
 
 
-def legacy_crf_to_unified(crf: int) -> UnifiedPresetId:
-    """Map a legacy video CRF to a unified preset."""
-    return _tier_for_video_crf(int(crf))
-
-
 #: Engine preset lookup by unified id (for the embed pipelines).
 _QF_BY_UNIFIED = {pid: preset.jpeg_quality for pid, preset in UNIFIED_PRESETS.items()}
-_CRF_BY_UNIFIED = {pid: preset.video_crf for pid, preset in UNIFIED_PRESETS.items()}
 _DELTA_BY_UNIFIED = {pid: preset.qim_strength for pid, preset in UNIFIED_PRESETS.items()}
 
 
 def unified_to_jpeg_qf(preset_id: UnifiedPresetId) -> int:
     return _QF_BY_UNIFIED[preset_id]
-
-
-def unified_to_video_crf(preset_id: UnifiedPresetId) -> int:
-    return _CRF_BY_UNIFIED[preset_id]
 
 
 def unified_to_qim_delta(preset_id: UnifiedPresetId) -> float:
@@ -455,4 +412,3 @@ def unified_to_container_preset(preset_id: UnifiedPresetId):
 
 # Keep the tier presets reachable for the capacity calculators' engine tiers.
 ENGINE_IMAGE_PRESETS = IMAGE_PRESETS
-ENGINE_VIDEO_PRESETS = VIDEO_PRESETS

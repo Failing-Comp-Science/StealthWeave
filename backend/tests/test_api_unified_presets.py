@@ -14,7 +14,6 @@ CHAT_STANDARD | CHAT_HD). These tests pin:
 import io
 import os
 import sys
-import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -22,8 +21,6 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
-
-av = pytest.importorskip("av")
 
 from app.main import app
 from modules.container import TEXT_COMPRESSION_FACTOR_CHAT
@@ -188,46 +185,6 @@ def test_unified_preset_wins_over_legacy_carrier_axis():
     assert body["message"] == TEXT
 
 
-def test_unified_preset_compression_policy(video_cover_bytes):
-    # LOSSLESS -> CRF 18 + DEFLATE-if-smaller; the header echoes the
-    # unified preset id.
-    r = client.post(
-        ENCODE_URL,
-        data={"payload_type": "TEXT_MESSAGE", "message": TEXT_COMPRESSIBLE,
-              "preset": "LOSSLESS"},
-        files={"cover": ("cover.mp4", video_cover_bytes, "video/mp4")},
-    )
-    assert r.status_code == 200, r.text
-    assert r.headers["X-Stego-CRF"] == "18"
-    assert r.headers["X-Stego-Preset"] == "LOSSLESS"
-
-
-def test_video_unified_precedence_over_legacy_carrier(video_cover_bytes):
-    # Unified CHAT_STANDARD (CRF 28) must beat the legacy carrier_preset axis
-    # (lossless_high_capacity -> CRF 18) sent by an old client.
-    r = client.post(
-        ENCODE_URL,
-        data={"payload_type": "TEXT_MESSAGE", "message": TEXT,
-              "preset": "CHAT_STANDARD", "carrier_preset": "lossless_high_capacity"},
-        files={"cover": ("cover.mp4", video_cover_bytes, "video/mp4")},
-    )
-    assert r.status_code == 200, r.text
-    assert r.headers["X-Stego-CRF"] == "28"
-    assert r.headers["X-Stego-Preset"] == "CHAT_STANDARD"
-
-
-def test_legacy_preset_tokens_still_work(video_cover_bytes):
-    # Old clients sending `preset=light` get legacy semantics (CRF 18).
-    r = client.post(
-        ENCODE_URL,
-        data={"payload_type": "TEXT_MESSAGE", "message": TEXT, "preset": "light"},
-        files={"cover": ("cover.mp4", video_cover_bytes, "video/mp4")},
-    )
-    assert r.status_code == 200, r.text
-    assert r.headers["X-Stego-CRF"] == "18"
-    assert "X-Stego-Preset" not in r.headers
-
-
 def test_legacy_carrier_preset_alias_still_works(jpeg_bytes):
     # The legacy carrier_preset axis is still honored when no unified preset is
     # sent (here the legacy `preset=light` token is overridden by
@@ -258,43 +215,6 @@ def test_invalid_unified_preset_400(jpeg_bytes):
     )
     assert r.status_code == 400, r.text
     assert r.json()["code"] == "PRESET_INVALID"
-
-
-# ---------------------------------------------------------------------------
-# Fixtures (module-scoped; video encode is slow)
-# ---------------------------------------------------------------------------
-
-@pytest.fixture(scope="module")
-def video_cover_bytes():
-    frames = []
-    height, width, fps, seconds = 240, 320, 24, 3
-    for i in range(fps * seconds):
-        yy, xx = np.mgrid[0:height, 0:width]
-        phase = i / 3.0
-        img = np.zeros((height, width, 3), np.uint8)
-        img[:, :, 0] = 120 + 80 * np.sin(xx / 40.0 + phase)
-        img[:, :, 1] = 90 + 70 * np.cos(yy / 30.0 - phase * 0.7)
-        img[:, :, 2] = 60 + 60 * np.sin((xx + yy) / 60.0 + phase * 0.3)
-        frames.append(np.clip(img, 0, 255).astype(np.uint8))
-    tmp = tempfile.NamedTemporaryFile(suffix=".mp4", delete=False)
-    tmp.close()
-    with av.open(tmp.name, "w") as cont:
-        st = cont.add_stream("h264", rate=fps)
-        st.width, st.height = width, height
-        st.pix_fmt = "yuv420p"
-        st.codec_context.gop_size = 24
-        st.options = {"crf": "18", "preset": "medium", "sc_threshold": "0"}
-        for f in frames:
-            vf = av.VideoFrame.from_ndarray(f, format="rgb24")
-            for pkt in st.encode(vf):
-                cont.mux(pkt)
-        for pkt in st.encode():
-            cont.mux(pkt)
-    try:
-        with open(tmp.name, "rb") as fh:
-            yield fh.read()
-    finally:
-        os.unlink(tmp.name)
 
 
 @pytest.fixture(scope="module")

@@ -1,0 +1,54 @@
+\section{Evaluation}
+\label{sec:eval}
+
+Evaluation in this project answers three different questions, and the numbers must not be mixed. The first question is whether the bytes that come out equal the bytes that went in. The second is how much the cover changed. The third is whether a detector notices. A high PSNR does not answer the third question. A successful extract does not answer the second.
+
+\subsection{The measures}
+
+Peak signal-to-noise ratio is Equation~\eqref{eq:psnr} with the mean squared error of the two arrays in place of the full-capacity value $1/2$. If the arrays are identical the metrics module returns infinity. Structural similarity is the scikit-image implementation, in $[-1, 1]$, with 1 meaning the same image. Bits per pixel is the number of payload bits divided by the number of pixels. Bit error rate is the fraction of payload bits that differ after a round trip. For audio, signal-to-noise ratio replaces PSNR. Normalised correlation appears in the stored tables as a second similarity score; a value of 1 means the extracted payload matched.
+
+The spatial PNG path is bit-exact by construction of the file format. Its bit error rate on an undamaged file is zero. Its PSNR is the one-bit formula when the payload is long enough to touch every sample, and higher when the payload is a prefix. The interesting measured tables in the repository are not that path. They are a DCT-QIM image harness and an older video harness. Both are small. The counts below are the counts in the files, not a large public corpus.
+
+\subsection{Direct JPEG extraction}
+
+Table~\ref{tab:direct} is taken from \texttt{evaluation/results/table\_direct.csv}, restricted to image rows whose channel preset is ``no compression''. The engine behind those rows is the DCT-QIM harness. Extract succeeded on every listed row. The PSNR values sit between about 15\,dB and about 23\,dB, and the SSIM values sit between about 0.54 and about 0.68. Those are visible changes. They are not the 51\,dB regime of one-bit spatial replacement. A reader comparing this table with a paper on LSB should not treat the columns as the same experiment.
+
+\begin{table}[ht]
+\centering
+\caption{Direct DCT-QIM extraction on the stored image rows (no-compression channel).}
+\label{tab:direct}
+\begin{tabular}{@{}llrrrrr@{}}
+\toprule
+Preset & Payload & $n$ & PSNR (dB) & SSIM & BER & Extract \\
+\midrule
+Light & text, 128\,B & 3 & 20.83 & 0.632 & 0 & 1.00 \\
+Standard & text, 88\,B & 2 & 14.74 & 0.541 & 0 & 1.00 \\
+Heavy & text, 32\,B & 1 & 23.29 & 0.682 & 0 & 1.00 \\
+Light & text file, 160\,B & 3 & 20.01 & 0.569 & 0 & 1.00 \\
+Standard & text file, 112\,B & 2 & 14.15 & 0.485 & 0 & 1.00 \\
+Heavy & text file, 16\,B & 1 & 23.73 & 0.683 & 0 & 1.00 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Standard-tier rows in this file also record residual bit errors, 12 and 15 on the two rows above, with BER still 0 after the channel code. The code is doing the job Section~\ref{sec:image} describes: the raw carrier is not perfect, and the bytes that reach the password check are. Sample sizes of one, two, and three covers are enough to show that the loop can succeed. They are not enough to estimate a rate for photographs in general. Several of these PSNR figures also move with the cover. The light text-message row has a standard deviation of about 2.6\,dB across its three covers. The heavy rows have a single cover, so they have no spread to report.
+
+\subsection{Recompression}
+
+The paired file \texttt{table\_recompress.csv} repeats the same embeds and then applies the preset's recompression. On the image text-message rows, the light preset extracted on one of three covers (rate 0.33, mean BER 0.67), the standard preset extracted on neither of two covers (BER 1), and the heavy preset extracted on its single cover (BER 0). The text-file rows behave the same way. A single surviving heavy cover is not a robustness result. The table's main reading is that recompression breaks this DCT-QIM setup more often than it preserves it, which is what the preset warnings already say.
+
+Video rows in the same two files are historical. The module is not in the current tree. On the direct file, a text message in a video carrier extracted with BER 0 at about 42.6\,dB, 41.7\,dB, and 39.8\,dB PSNR for the light, standard, and heavy tiers, with SSIM around 0.96 to 0.98, on one sample each. On the recompress file every one of those video rows has extract rate 0 and BER 1. Direct success and recompress failure are the whole story of that harness. This report does not treat video as a delivered feature on the strength of those rows.
+
+\subsection{Compression ratios}
+
+\texttt{compression\_factors.csv} records deflate behaviour on the synthetic corpus. For text files the median ratio of raw size to deflated size is 1.347 across 15 items, the 10th percentile is 1.0, and the 90th percentile is very large. The container constant 1.35 is that median, rounded. For typed text messages the median is about 1.06: a short message barely compresses. Image payloads in that file sit at 1.0, which is why the container refuses a deflate result that does not shrink. Using 1.35 for every payload would overstate the room inside a photograph that is already compressed, and the implementation does not do that. It measures the container it actually built.
+
+\subsection{Detection and the header}
+
+The steganalysis table stored beside the harness is dominated by the old video rows and by chi-square and RS deltas near zero, with a verdict of undetected on those video combinations. It is not a measurement of the current PNG embedder. The argument for the header scan is structural and is locked by tests rather than by that CSV. A sequential one-bit write places \texttt{HSTG} in the first bits. Weighted stego estimates a rate from a long prefix and is aimed at a payload that occupies a substantial fraction of the image. A short typed message does not occupy that fraction, so a rate test can miss it while the header scan hits it. The pipeline tests cover that split: the header is allowed to vote alone, and the quantitative pair is allowed to vote only above 0.15.
+
+\subsection{What the automated tests lock}
+
+The pytest modules that sit next to the engines check behaviour that a benchmark average would hide. The container tests check that a password failure, a truncated header, a Reed--Solomon failure, and a SHA-256 mismatch each refuse the payload. The image API tests check the capacity error, the PNG content type, and JPEG extraction of a file produced by the DCT embedder. The steganalysis tests check the voting rule, including the requirement that chi-square does not decide the verdict. The compression-proof tests check that module's own floors rather than a number copied from a paper. The Playwright spec checks that the browser result remains a lossless PNG.
+
+Those tests are the evaluation of the path a user can run today. The CSV tables are the evaluation of an earlier JPEG and video harness, kept so the distortion and the recompress failures stay visible. Both belong in the report. They answer different questions, and the sample sizes on the harness are small enough that the report states them in the same table as the means.

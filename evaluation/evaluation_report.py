@@ -63,7 +63,7 @@ import _corpus as corpus
 # so identical seeded inputs give identical containers (reproducible reports).
 corpus.patch_crypto_deterministic()
 
-from modules.capacity.presets import IMAGE_PRESETS, VIDEO_PRESETS
+from modules.capacity.presets import IMAGE_PRESETS
 from modules.steganalysis.attacks import ChiSquareAttack, RSAnalysis
 
 # ---------------------------------------------------------------------------
@@ -75,14 +75,8 @@ from modules.steganalysis.attacks import ChiSquareAttack, RSAnalysis
 VALID_COMBOS = {
     ("image", "text_message"),
     ("image", "text_file"),
-    ("video", "text_message"),
-    ("video", "text_file"),
-    ("video", "image"),
 }
 VALID_COMBOS_ORDERED = [
-    ("video", "text_message"),
-    ("video", "text_file"),
-    ("video", "image"),
     ("image", "text_message"),
     ("image", "text_file"),
 ]
@@ -205,24 +199,14 @@ def _run_benchmarks(results_dir: str, seed: int, image_covers: int) -> None:
          "--results-dir", results_dir, "--seed", str(seed), "--covers", str(image_covers)],
         check=True, cwd=_HERE,
     )
-    print("[report] running video-engine benchmark ...", flush=True)
-    subprocess.run(
-        [sys.executable, os.path.join(_HERE, "benchmark_video_engine.py"),
-         "--results-dir", results_dir, "--seed", str(seed)],
-        check=True, cwd=_HERE,
-    )
 
 
 def ensure_benchmarks(results_dir: str, seed: int, covers: int, mode: str) -> None:
     """mode in {auto, bench, reuse}: run, force-run, or only aggregate."""
-    have = (
-        os.path.exists(os.path.join(results_dir, "image_benchmark.csv"))
-        and os.path.exists(os.path.join(results_dir, "video_benchmark.csv"))
-    )
+    have = os.path.exists(os.path.join(results_dir, "image_benchmark.csv"))
     if mode == "reuse" and not have:
         raise SystemExit(
-            "[report] --reuse requires existing image_benchmark.csv and "
-            "video_benchmark.csv in the results dir."
+            "[report] --reuse requires existing image_benchmark.csv in the results dir."
         )
     if mode == "bench" or (mode == "auto" and not have):
         _run_benchmarks(results_dir, seed, covers)
@@ -248,9 +232,10 @@ def validate_combos(rows: List[Dict]) -> List[Dict]:
 
 
 def _preset_obj(cover_type: str, preset: str):
-    src = IMAGE_PRESETS if cover_type == "image" else VIDEO_PRESETS
+    if cover_type != "image":
+        raise ValueError(f"unknown cover '{cover_type}'")
     try:
-        return next(p for p in src if p.id == preset)
+        return next(p for p in IMAGE_PRESETS if p.id == preset)
     except StopIteration:
         raise ValueError(f"unknown preset '{preset}' for {cover_type} cover")
 
@@ -264,10 +249,8 @@ def preset_expected_ber(cover_type: str, preset: str) -> float:
 
 
 def preset_quality_param(cover_type: str, preset: str) -> int:
-    """JPEG quality factor (image) or H.264 CRF (video) for a preset."""
-    if cover_type == "image":
-        return int(_preset_obj(cover_type, preset).target_quality_factor)
-    return int(_preset_obj(cover_type, preset).target_crf)
+    """JPEG quality factor for an image preset."""
+    return int(_preset_obj(cover_type, preset).target_quality_factor)
 
 
 # ---------------------------------------------------------------------------
@@ -1252,7 +1235,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ensure_benchmarks(results_dir, SEED, args.covers, mode)
 
     image_rows = validate_combos(_read_rows(os.path.join(results_dir, "image_benchmark.csv")))
-    video_rows = validate_combos(_read_rows(os.path.join(results_dir, "video_benchmark.csv")))
+    video_rows: List[Dict] = []
 
     direct = cell_rows_for(image_rows, video_rows, "direct")
     recompress = cell_rows_for(image_rows, video_rows, "preset_recompress")

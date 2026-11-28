@@ -2,14 +2,13 @@
 Tests for POST /api/stego/capacity (app/api/stego.py).
 
 Exercises the restricted cover/payload matrix at the API boundary:
-  * valid combinations for IMAGE and VIDEO covers (including IMAGE-into-IMAGE),
-  * VIDEO payload into a cover returning HTTP 400 with a clear message,
-  * >=3 compression presets returned per cover type in a single call.
+  * valid combinations for IMAGE covers (including IMAGE-into-IMAGE),
+  * an unknown payload type returning HTTP 400,
+  * compression presets returned for an image cover in a single call.
 """
 import io
 import os
 import sys
-import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -45,22 +44,6 @@ def jpeg_bytes():
     buf = io.BytesIO()
     Image.fromarray(arr).save(buf, format="JPEG", quality=90)
     return buf.getvalue()
-
-
-@pytest.fixture(scope="module")
-def mp4_bytes():
-    cv2 = pytest.importorskip("cv2")
-    rng = np.random.default_rng(1)
-    tmp = tempfile.NamedTemporaryFile(suffix=".mp4", delete=False)
-    tmp.close()
-    vw = cv2.VideoWriter(tmp.name, cv2.VideoWriter_fourcc(*"mp4v"), 25.0, (320, 240))
-    assert vw.isOpened()
-    for _ in range(50):
-        vw.write(rng.integers(0, 256, (240, 320, 3), dtype=np.uint8))
-    vw.release()
-    data = open(tmp.name, "rb").read()
-    os.unlink(tmp.name)
-    return data
 
 
 # --------------------------------------------------------------------------
@@ -150,35 +133,12 @@ def test_capacity_unknown_compression_preset_422(png_bytes):
     assert r.status_code == 422
 
 
-@pytest.mark.parametrize("payload_type", ["TEXT_MESSAGE", "TEXT_FILE", "IMAGE"])
-def test_video_cover_valid_payloads(mp4_bytes, payload_type):
-    r = client.post(
-        URL, params={"payload_type": payload_type},
-        files={"cover": ("cover.mp4", mp4_bytes, "video/mp4")},
-    )
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["cover_type"] == "VIDEO"
-    assert body["payload_type"] == payload_type
-    assert len(body["presets"]) >= 3
-    for p in body["presets"]:
-        assert p["target_crf"] is not None
-        assert p["max_bytes_per_minute_text_message"] is not None
-        assert p["max_bytes_image"] is not None
-
-
-def test_allowed_payload_types_reported(png_bytes, mp4_bytes):
+def test_allowed_payload_types_reported(png_bytes):
     r_img = client.post(
         URL, params={"payload_type": "TEXT_MESSAGE"},
         files={"cover": ("c.png", png_bytes, "image/png")},
     )
     assert r_img.json()["allowed_payload_types"] == ["TEXT_MESSAGE", "TEXT_FILE", "IMAGE"]
-
-    r_vid = client.post(
-        URL, params={"payload_type": "IMAGE"},
-        files={"cover": ("c.mp4", mp4_bytes, "video/mp4")},
-    )
-    assert r_vid.json()["allowed_payload_types"] == ["TEXT_MESSAGE", "TEXT_FILE", "IMAGE"]
 
 
 # --------------------------------------------------------------------------
@@ -195,25 +155,6 @@ def test_image_payload_into_image_cover_succeeds(png_bytes):
     assert body["payload_type"] == "IMAGE"
     assert body["cover_type"] == "IMAGE"
     assert body["presets"][0]["max_bytes_image"] > 10_000
-
-
-def test_reject_video_payload_into_image_cover(png_bytes):
-    r = client.post(
-        URL, params={"payload_type": "VIDEO"},
-        files={"cover": ("cover.png", png_bytes, "image/png")},
-    )
-    assert r.status_code == 400
-    assert "not allowed" in r.json()["detail"]
-
-
-def test_reject_video_payload_into_video_cover(mp4_bytes):
-    r = client.post(
-        URL, params={"payload_type": "VIDEO"},
-        files={"cover": ("cover.mp4", mp4_bytes, "video/mp4")},
-    )
-    assert r.status_code == 400
-    detail = r.json()["detail"]
-    assert "VIDEO" in detail and "not allowed" in detail
 
 
 # --------------------------------------------------------------------------

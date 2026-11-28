@@ -23,10 +23,6 @@ following *real, public* sources and is labelled as an in-repo derivation:
           Security Symposium, 2001 (OutGuess) — usable-coefficient capacity.
   [FGH]   J. Fridrich, M. Goljan, D. Hogea, "Steganalysis of JPEG Images:
           Breaking the F5 Algorithm," IH 2002, LNCS 2578 — capacity/BER context.
-  [H264]  ITU-T Rec. H.264 | ISO/IEC 14496-10 (AVC): integer transform + scalar
-          quantization; QP in [0,51] with Qstep doubling every 6 QP.
-  [x264]  VideoLAN x264 documentation: CRF (Constant Rate Factor) as a
-          perceptually-constant-quality control, ~ an average-QP target.
   [RS]    I. Reed & G. Solomon, "Polynomial Codes over Certain Finite Fields,"
           J. SIAM 8(2), 1960; S. Wicker & V. Bhargava, "Reed-Solomon Codes and
           Their Applications," IEEE Press, 1994. RS(n,k) corrects t=(n-k)/2.
@@ -132,18 +128,6 @@ class ImagePreset:
     technique: str = "JPEG DCT LSB in high-texture 8x8 blocks (F5-style) + RS(255,223) ECC"
 
 
-@dataclass(frozen=True)
-class VideoPreset:
-    id: str
-    name: str
-    description: str
-    target_crf: int              # H.264 CRF the payload is designed to survive
-    qf_equiv: int                # JPEG-QF used to reuse the 8x8 texture estimator
-    expected_ber: float
-    survivability_description: str
-    technique: str = "H.264 I-frame DCT coefficient LSB at target CRF + RS(255,223) ECC"
-
-
 # Image presets: preset == the JPEG quality the stego is built to survive.
 # Higher QF = finer quantizer = MORE non-zero AC coefficients = higher capacity
 # but survives only light recompression; lower QF = coarser = fewer robust
@@ -172,41 +156,5 @@ IMAGE_PRESETS: List[ImagePreset] = [
         target_quality_factor=75,
         expected_ber=0.0050,
         survivability_description="Survives: JPG Q75+ re-compression; robust preset",
-    ),
-]
-
-# Video presets: preset == target H.264 CRF. Higher CRF = coarser quantizer =
-# fewer usable I-frame coefficients = lower capacity but more robust [H264][x264].
-# ``qf_equiv`` bridges CRF to the JPEG 8x8 texture estimator (modeling
-# approximation; H.264 uses its own integer transform, but the monotone
-# QP<->quantizer-step relation [H264, Qstep=2^((QP-4)/6)] maps cleanly onto a
-# JPEG quality factor for a first-order capacity estimate).
-VIDEO_PRESETS: List[VideoPreset] = [
-    VideoPreset(
-        id="light",
-        name="Light (CRF 18)",
-        description="I-frame DCT carriers at CRF 18 - near-lossless, highest capacity.",
-        target_crf=18,
-        qf_equiv=92,
-        expected_ber=0.0000,
-        survivability_description="Survives: H.264 CRF 20+, H.265 CRF 22+, VP9",
-    ),
-    VideoPreset(
-        id="standard",
-        name="Standard (CRF 23)",
-        description="I-frame DCT carriers at CRF 23 - standard quality, good capacity.",
-        target_crf=23,
-        qf_equiv=82,
-        expected_ber=0.0006,
-        survivability_description="Survives: H.264 CRF 25+, H.265 CRF 26+, VP9 (marginal)",
-    ),
-    VideoPreset(
-        id="heavy",
-        name="Heavy (CRF 28)",
-        description="I-frame DCT carriers at CRF 28 - lowest capacity, most robust.",
-        target_crf=28,
-        qf_equiv=70,
-        expected_ber=0.0060,
-        survivability_description="Survives: H.264 CRF 30+ heavier re-encode",
     ),
 ]

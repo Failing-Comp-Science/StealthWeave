@@ -1,0 +1,30 @@
+\section{The same pipeline on other carriers}
+\label{sec:engines}
+
+The stages up to the sealed payload stay the same when the carrier changes. What changes is the last write. The website's picture uses the PNG writer from Section~\ref{sec:image}. The writers here place the same kind of sealed payload in a busier part of a picture, in a sound file, or in a line of text or a URL.
+
+\subsection{Texture-ordered spatial embedding}
+
+The adaptive embedder is a simplified relative of S-UNIWARD, the spatial universal wavelet distortion~\cite{uniward}. The published method builds a cost from directional wavelet filters and then embeds with syndrome-trellis coding so that the total cost of the changes is small. This module keeps the idea that a change should prefer a busy neighbourhood, and it drops the rest. A Sobel filter estimates the local gradient. A high gradient is a low cost. Bits are written at the lowest-cost samples first. Extraction repeats the same cost sort, which is determined by the cover content that remains after a one-level change, and reads in that order.
+
+Capacity is reported as eighty percent of a one-bit spatial budget, minus the version-1 header. The eighty percent is a conservative cap so the embedder can skip the smoothest samples. The password still selects AES-GCM and the CRC-32 frame. The placement is the part that changes.
+
+A classical detector that assumes a raster prefix will miss this placement. The fusion rule says so. Adaptive LSB is listed under modes that were not tested, with the reason that the placement is built to evade the prefix tests. The module is a laboratory baseline next to plain LSB. It is not a claim that the Sobel sort reproduces the undetectability numbers of the wavelet method.
+
+\subsection{Audio}
+
+Two audio classes operate on 16-bit PCM. Neither is attached to an HTTP route.
+
+Time-domain LSB replaces one to four least significant bits of each sample. The default is one bit and a password-seeded random order. The frame is the version-1 header, AES-GCM, and CRC-32. Capacity is the sample count times the bits per sample, in bytes, minus the 14-byte header. The quality figure is the signal-to-noise ratio, the ratio of signal power to the power of the difference. One or two bits per sample keep that ratio high, and the extract is exact on a WAV or FLAC file that is stored as it was written.
+
+The frequency-domain class cuts the audio into non-overlapping blocks, default length 1024, takes a real FFT, and writes the bit as the parity of a magnitude in a band from 4\,kHz to 16\,kHz at 44.1\,kHz. The step defaults to $4 \times 10^{-3}$. Phase is kept, the inverse transform returns to 16-bit samples, and extract reads the same parity. Round-trip behaviour is checked by the unit tests, on a lossless audio file.
+
+\subsection{Links and invisible characters}
+
+The URL embedder hides bits in the order of query parameters. A query with $n$ distinct parameters has $n!$ orders, so it can carry $\lfloor \log_2(n!) \rfloor$ bits. Six parameters carry $\lfloor \log_2(720) \rfloor = 9$ bits. Eight carry 15 bits. The class asks for at least six parameters and treats a single permutation as the whole channel. After the version-1 frame and AES-GCM, a useful secret is larger than a typical URL can hold. The method is a demonstration that order is a channel, not a way to hide a document. The URL still looks like a URL. Parameter order is often preserved by a copy and is sometimes rewritten by an analytics gateway, which would destroy the message.
+
+The zero-width embedder inserts characters that have no visible glyph. The alphabet is U+200B, U+200C, U+200D, and U+FEFF, four characters, so each insertion carries two bits. Capacity is estimated as two bits for every three visible characters, minus the header. A 14-byte header is 112 bits and therefore 56 of these characters. The analyzer's text detector counts the same four characters and ignores a run shorter than eight, so a single accidental invisible character is not a detection. A header-sized run is. As with the URL method, the cipher and the CRC sit in front of the channel. The channel itself is the Unicode values, and any editor that strips them will erase the payload while leaving the visible sentence unchanged.
+
+\subsection{What every carrier shares}
+
+Every carrier in this section uses the same password handling: PBKDF2-HMAC-SHA256, AES-256-GCM, a 16-byte salt, a 12-byte nonce, and a 16-byte tag. The short 14-byte frame is the same wherever a writer still builds it by hand. The version-2 container is the one the image pipeline uses. Each writer is a last stage on the same sealed payload. The picture the website returns is still the lossless PNG.

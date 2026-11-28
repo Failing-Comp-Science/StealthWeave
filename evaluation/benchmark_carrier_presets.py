@@ -1,16 +1,15 @@
 """Stage 2E benchmark: capacity by carrier preset + lossless round-trip check.
 
-Representative matrix: PNG / BMP / JPEG covers + a 3s synthetic MP4, each
+Representative matrix: PNG / BMP / JPEG covers, each
 measured for every carrier preset the UI exposes (chat_standard, chat_hd,
 lossless_high_capacity). Also verifies the lossless direct-extraction guarantee
-for PNG (lossless_high_capacity carrier -> decode -> byte-exact payload).
+for PNG and BMP.
 
 Usage: .venv/bin/python evaluation/benchmark_carrier_presets.py
 """
 import io
 import os
 import sys
-import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
 
@@ -49,38 +48,6 @@ def _jpeg_bytes(h=512, w=512, q=92):
     buf = io.BytesIO()
     Image.fromarray(img).save(buf, "JPEG", quality=q)
     return buf.getvalue()
-
-
-def _mp4_bytes():
-    import av
-    frames = []
-    h, w, fps, seconds = 240, 320, 24, 3
-    for i in range(fps * seconds):
-        yy, xx = np.mgrid[0:h, 0:w]
-        phase = i / 3.0
-        img = np.zeros((h, w, 3), np.uint8)
-        img[:, :, 0] = 120 + 80 * np.sin(xx / 40.0 + phase)
-        img[:, :, 1] = 90 + 70 * np.cos(yy / 30.0 - phase * 0.7)
-        img[:, :, 2] = 60 + 60 * np.sin((xx + yy) / 60.0 + phase * 0.3)
-        frames.append(np.clip(img, 0, 255).astype(np.uint8))
-    tmp = tempfile.NamedTemporaryFile(suffix=".mp4", delete=False)
-    tmp.close()
-    with av.open(tmp.name, "w") as cont:
-        st = cont.add_stream("h264", rate=fps)
-        st.width, st.height = w, h
-        st.pix_fmt = "yuv420p"
-        st.codec_context.gop_size = 24
-        st.options = {"crf": "18", "preset": "medium", "sc_threshold": "0"}
-        for f in frames:
-            vf = av.VideoFrame.from_ndarray(f, format="rgb24")
-            for pkt in st.encode(vf):
-                cont.mux(pkt)
-        for pkt in st.encode():
-            cont.mux(pkt)
-    with open(tmp.name, "rb") as fh:
-        data = fh.read()
-    os.unlink(tmp.name)
-    return data
 
 
 def capacity_for(carrier_id, cover, filename, mime):
@@ -132,14 +99,12 @@ def main():
     png = _png_bytes()
     bmp = _bmp_bytes()
     jpeg = _jpeg_bytes()
-    mp4 = _mp4_bytes()
 
     print(f"{'cover':<8} {'carrier':<22} {'msg cap (B)':>12} {'file cap (B)':>13} {'ber':>8}")
     print("-" * 70)
     rows = [("PNG", png, "cover.png", "image/png"),
             ("BMP", bmp, "cover.bmp", "image/bmp"),
-            ("JPEG", jpeg, "cover.jpg", "image/jpeg"),
-            ("MP4", mp4, "cover.mp4", "video/mp4")]
+            ("JPEG", jpeg, "cover.jpg", "image/jpeg")]
     for name, data, fname, mime in rows:
         for c in CARRIERS:
             msg, fcap, ber = capacity_for(c, data, fname, mime)

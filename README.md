@@ -68,14 +68,45 @@ credit to their authors; license details govern any further use:
 | [Aletheia](https://github.com/daniellerch/aletheia) | Daniel Lerch | MIT | Structural LSB detectors (SPA/RS/WS/Triples) — study / validation only; do not copy |
 | [sealwatch](https://github.com/uibk-uncover/sealwatch) | UNCOVER / UIBK | MPL-2.0 | WS/SPA/χ²/SPAM/SRM reference — study only; optional future rich-model dependency after license audit |
 | [StegExpose](https://github.com/b3dk7/StegExpose) | b3dk7 | Verify before use | Educational LSB-heuristic comparison; not the primary detector |
+| [Phasm / phasmcore](https://github.com/cgaffga/phasmcore) | cgaffga | GPL-3.0 ⚠️ | JPEG STDM “Armor” / RS (ideas only — do not copy) |
+| [SimpleSteganoDCT](https://github.com/MasonEdgar/DCT-Image-Steganography) | MasonEdgar | MIT | Simple JPEG DCT AC embedding (study) |
+| [blind_watermark](https://github.com/guofei9987/blind_watermark) | guofei9987 | MIT | DWT-DCT-SVD blind watermark (study) |
+| [StegoForge](https://github.com/Nour833/StegoForge) | Nour833 | Verify before use | Multi-carrier toolkit / JPEG DCT (study) |
 
-**License hygiene policy:** openStego (GPLv2) and the unlicensed repos may be read for
+**License hygiene policy:** openStego (GPLv2), Phasm (GPL-3.0), and the unlicensed repos may be read for
 algorithmic inspiration and cited, but their code must never be copied into this
 codebase. Aletheia (MIT) and sealwatch (MPL-2.0) are **reference implementations
 only** in v1: sequential WS is reimplemented from Ker’s papers. Do not bundle
 Aletheia’s external model repository or pretrained weights without auditing each
 artifact. Only MIT-licensed references that we actually copy from (videoseal,
 javid-steganography) are treated as code-reusable.
+
+## Compression-proof image module (standalone)
+
+Academic add-on, **not** wired into the live API, unified presets, or HSTG v2
+container. Three modes: texture-ordered LSB (PNG), STDM+RS JPEG, BA-QIM fortress.
+
+```bash
+cd backend
+python stego_cli.py embed --mode dct_robust -c cover.jpg -p secret.txt -o out.jpg -k password
+python stego_cli.py extract --mode dct_robust -f out.jpg -k password
+python stego_cli.py capacity -c cover.jpg
+```
+
+`--mode lossless|dct_robust|fortress`, `--armor lite|standard|max`, `--bits 1-4`.
+Embed/capacity print JSON; extract writes payload bytes/text.
+
+Crypto order: payload → CRC-32 → AES-GCM → RS(255,223) → interleave → [repeat] → embed.
+Lossless skips RS (PNG is bit-exact). Capacity `raw_bytes` is RGB (`H*W*3*bpc/8`);
+grayscale-sized figures in some papers are ~1/3 of that.
+
+```
+cd backend && python -m pytest tests/test_compression_proof.py -q
+python evaluation/benchmark_compression_proof.py
+```
+
+PSNR/SSIM/capacity numbers in the literature column of the benchmark are cited
+paper figures, not SLAs. Tests assert this module’s own floors.
 
 ## License
 

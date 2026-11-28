@@ -41,7 +41,6 @@ export type CoverType = typeof CoverType[keyof typeof CoverType];
 
 export const CoverType = {
   IMAGE: 'IMAGE',
-  VIDEO: 'VIDEO',
 } as const;
 
 export interface DecodeResponse {
@@ -97,7 +96,7 @@ export type StegoCapacityParams = {
  */
 payload_type: PayloadType;
 /**
- * Unified user-facing preset (LOSSLESS | CHAT_STANDARD | CHAT_HD). An explicitly sent legacy `compression_preset` wins over it for old clients. Legacy tokens (LOCAL_HIGH_CAPACITY, light/standard/heavy, bare QF/CRF) are still accepted and resolve onto the unified axis. Default: LOSSLESS.
+ * Unified user-facing preset (LOSSLESS | CHAT_STANDARD | CHAT_HD). An explicitly sent legacy `compression_preset` wins over it for old clients. Legacy tokens (LOCAL_HIGH_CAPACITY, light/standard/heavy, bare QF) are still accepted and resolve onto the unified axis. Default: LOSSLESS.
  */
 preset?: Preset;
 /**
@@ -107,7 +106,7 @@ compression_preset?: CompressionPreset;
 };
 
 export type StegoCapacityBody = {
-  /** Cover image or video file */
+  /** Cover image file */
   cover: Blob;
 };
 
@@ -170,74 +169,3 @@ export type StegoImageDecodeBody = {
   stego: Blob;
   password?: string;
 };
-
-export type StegoVideoEncodeBodyPayloadType = typeof StegoVideoEncodeBodyPayloadType[keyof typeof StegoVideoEncodeBodyPayloadType];
-
-
-export const StegoVideoEncodeBodyPayloadType = {
-  TEXT_MESSAGE: 'TEXT_MESSAGE',
-  TEXT_FILE: 'TEXT_FILE',
-  IMAGE: 'IMAGE',
-} as const;
-
-/**
- * LEGACY: Channel compression preset
- */
-export type StegoVideoEncodeBodyCompressionPreset = typeof StegoVideoEncodeBodyCompressionPreset[keyof typeof StegoVideoEncodeBodyCompressionPreset];
-
-
-export const StegoVideoEncodeBodyCompressionPreset = {
-  NO_COMPRESSION: 'NO_COMPRESSION',
-  CHAT_STANDARD: 'CHAT_STANDARD',
-  CHAT_HD: 'CHAT_HD',
-} as const;
-
-/**
- * LEGACY: Carrier preset
- */
-export type StegoVideoEncodeBodyCarrierPreset = typeof StegoVideoEncodeBodyCarrierPreset[keyof typeof StegoVideoEncodeBodyCarrierPreset];
-
-
-export const StegoVideoEncodeBodyCarrierPreset = {
-  chat_standard: 'chat_standard',
-  chat_hd: 'chat_hd',
-  lossless_high_capacity: 'lossless_high_capacity',
-} as const;
-
-/**
- * LEGACY: Explicit payload compression choice
- */
-export type StegoVideoEncodeBodyPayloadCompression = typeof StegoVideoEncodeBodyPayloadCompression[keyof typeof StegoVideoEncodeBodyPayloadCompression];
-
-
-export const StegoVideoEncodeBodyPayloadCompression = {
-  NO_COMPRESSION: 'NO_COMPRESSION',
-  DEFLATE: 'DEFLATE',
-} as const;
-
-export type StegoVideoEncodeBody = {
-  /** Cover video */
-  cover?: Blob;
-  payload_type?: StegoVideoEncodeBodyPayloadType;
-  /** Unified preset (LOSSLESS | CHAT_STANDARD | CHAT_HD); legacy tokens (LOCAL_HIGH_CAPACITY, light | standard | heavy, bare CRF) still accepted */
-  preset?: string;
-  password?: string;
-  /** LEGACY: Apply DEFLATE */
-  compress?: boolean;
-  /** LEGACY: Channel compression preset */
-  compression_preset?: StegoVideoEncodeBodyCompressionPreset;
-  /** LEGACY: Carrier preset */
-  carrier_preset?: StegoVideoEncodeBodyCarrierPreset;
-  /** LEGACY: Explicit payload compression choice */
-  payload_compression?: StegoVideoEncodeBodyPayloadCompression;
-  message?: string;
-  payload_file?: Blob;
-  payload_image?: Blob;
-};
-
-export type StegoVideoDecodeBody = {
-  /** Stego video */
-  stego: Blob;
-  password?: string;
-};
-

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "cd frontend && corepack enable && corepack prepare pnpm@11.17.0 --activate && pnpm install --frozen-lockfile",
+  "buildCommand": "cd frontend && pnpm --filter @workspace/harpocrates build",
+  "outputDirectory": "frontend/artifacts/harpocrates/dist/public",
+  "cleanUrls": true,
+  "rewrites": [
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ]
+}

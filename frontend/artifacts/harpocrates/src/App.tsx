@@ -1,11 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, Route, Switch, Router as WouterRouter, useLocation } from "wouter";
 import {
   ArrowRight, ChevronRight, KeyRound, LockKeyhole, Menu, MousePointer2,
-  Orbit, ScanLine, ShieldCheck, Zap,
+  Orbit, ScanLine, ShieldCheck, WifiOff, X, Zap,
 } from "lucide-react";
 import NotFound from "@/pages/not-found";
 import EncodePage from "@/pages/encode";
@@ -21,26 +21,119 @@ const features = [
   { icon: Zap, eyebrow: "REVEAL", title: "Instant extraction", body: "Bring a marked image back and surface what was hidden in a single quiet gesture." },
 ];
 
+function NetworkOfflineBanner() {
+  const [online, setOnline] = useState(() => (typeof navigator !== "undefined" ? navigator.onLine : true));
+
+  useEffect(() => {
+    const handleOnline = () => setOnline(true);
+    const handleOffline = () => setOnline(false);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, []);
+
+  if (online) return null;
+
+  return (
+    <div className="network-offline-banner" role="status" aria-live="polite">
+      <WifiOff size={14} />
+      <span>Network connection offline. Browser-based PNG operations still work, but server endpoints are unavailable.</span>
+    </div>
+  );
+}
+
 function AppShell({ children }: { children: ReactNode }) {
   const [location] = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
   const currentMode = location.includes("analyze") ? "analyze" : location.includes("decode") ? "decode" : location.includes("encode") ? "encode" : "home";
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && menuOpen) {
+        setMenuOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [menuOpen]);
+
+  // Close mobile menu on route change
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [location]);
+
   return (
     <div className="harp-app">
+      <NetworkOfflineBanner />
       <header className="topbar">
-        <Link href="/" className="brand" data-testid="link-brand">
+        <Link href="/" className="brand" aria-label="Harpocrates Home" data-testid="link-brand">
           <span className="brand-mark"><Orbit size={17} strokeWidth={1.5} /></span>
           <span>HARPOCRATES</span>
         </Link>
-        <nav className={menuOpen ? "main-nav is-open" : "main-nav"} aria-label="Main navigation">
-          <Link href="/" className={currentMode === "home" ? "nav-link active" : "nav-link"} data-testid="link-home">Manifesto</Link>
-          <Link href="/encode" className={currentMode === "encode" ? "nav-link active" : "nav-link"} data-testid="link-encode">Encode <span>01</span></Link>
-          <Link href="/decode" className={currentMode === "decode" ? "nav-link active" : "nav-link"} data-testid="link-decode">Decode <span>02</span></Link>
-          <Link href="/analyze" className={currentMode === "analyze" ? "nav-link active" : "nav-link"} data-testid="link-analyze">Analyze <span>03</span></Link>
+        <nav
+          id="main-nav"
+          className={menuOpen ? "main-nav is-open" : "main-nav"}
+          aria-label="Main navigation"
+        >
+          <Link
+            href="/"
+            className={currentMode === "home" ? "nav-link active" : "nav-link"}
+            aria-current={currentMode === "home" ? "page" : undefined}
+            onClick={() => setMenuOpen(false)}
+            data-testid="link-home"
+          >
+            Manifesto
+          </Link>
+          <Link
+            href="/encode"
+            className={currentMode === "encode" ? "nav-link active" : "nav-link"}
+            aria-current={currentMode === "encode" ? "page" : undefined}
+            onClick={() => setMenuOpen(false)}
+            data-testid="link-encode"
+          >
+            Encode <span>01</span>
+          </Link>
+          <Link
+            href="/decode"
+            className={currentMode === "decode" ? "nav-link active" : "nav-link"}
+            aria-current={currentMode === "decode" ? "page" : undefined}
+            onClick={() => setMenuOpen(false)}
+            data-testid="link-decode"
+          >
+            Decode <span>02</span>
+          </Link>
+          <Link
+            href="/analyze"
+            className={currentMode === "analyze" ? "nav-link active" : "nav-link"}
+            aria-current={currentMode === "analyze" ? "page" : undefined}
+            onClick={() => setMenuOpen(false)}
+            data-testid="link-analyze"
+          >
+            Analyze <span>03</span>
+          </Link>
         </nav>
+        {menuOpen && (
+          <div
+            className="mobile-backdrop"
+            onClick={() => setMenuOpen(false)}
+            aria-hidden="true"
+          />
+        )}
         <div className="topbar-right">
           <span className="system-status"><i /> LOCAL / PRIVATE</span>
-          <button className="mobile-menu" onClick={() => setMenuOpen((open) => !open)} aria-label="Toggle navigation" data-testid="button-menu"><Menu size={20} /></button>
+          <button
+            className="mobile-menu"
+            onClick={() => setMenuOpen((open) => !open)}
+            aria-expanded={menuOpen}
+            aria-controls="main-nav"
+            aria-label={menuOpen ? "Close navigation menu" : "Open navigation menu"}
+            data-testid="button-menu"
+          >
+            {menuOpen ? <X size={20} /> : <Menu size={20} />}
+          </button>
         </div>
       </header>
       {children}

@@ -1,0 +1,40 @@
+\section{Evaluation}
+\label{sec:eval}
+
+Evaluation in this project answers three different questions, and the numbers must not be mixed. The first question is whether the bytes that come out equal the bytes that went in. The second is how much the cover changed. The third is whether a detector notices. A high PSNR does not answer the third question. A successful extract does not answer the second.
+
+\subsection{The measures}
+
+Peak signal-to-noise ratio is Equation~\eqref{eq:psnr} with the mean squared error of the two arrays in place of the full-capacity value $1/2$. If the arrays are identical the metrics module returns infinity. Structural similarity is the scikit-image implementation, in $[-1, 1]$, with 1 meaning the same image. Bits per pixel is the number of payload bits divided by the number of pixels. Bit error rate is the fraction of payload bits that differ after a round trip. For audio, signal-to-noise ratio replaces PSNR. Normalised correlation appears in the stored tables as a second similarity score; a value of 1 means the extracted payload matched.
+
+The PNG path is exact by construction of the file format. Its bit error rate on an undamaged file is zero. Its PSNR is the one-bit formula when the payload is long enough to touch every sample, and higher when the payload is only a prefix. That is the quality figure for this pipeline. A short message leaves most of the picture untouched, so the whole-image PSNR sits above the full-capacity case of about 51\,dB.
+
+\subsection{What a one-bit change costs}
+
+\begin{table}[ht]
+\centering
+\caption{Quality of the lossless one-bit write, from the formula in Section~\ref{sec:image}.}
+\label{tab:lsb}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Case & What the figure says \\
+\midrule
+Every sample carries a random bit & About 51\,dB, because half the samples change by 1 \\
+A short message & Higher, because only a prefix of the picture changes \\
+Undamaged PNG, extract & Bit error rate 0 \\
+Structural similarity & Essentially 1 for a one-level change \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A $1024 \times 1024$ colour image holds $3 \times 1024^{2} / 8 = 393{,}216$ bytes of raw sample space at one bit per channel. The framed container for a short message uses a few hundred of those bytes. Capacity is rarely the limit for a sentence. It becomes the limit when the secret is itself a picture.
+
+\subsection{Detection and the header}
+
+The argument for the header scan is structural, and the tests lock it. A sequential one-bit write places \texttt{HSTG} in the first bits. Weighted stego estimates a rate from a long prefix and is aimed at a payload that occupies a substantial fraction of the image. A short typed message does not occupy that fraction, so a rate test can miss it while the header scan hits it. The header is allowed to vote alone. Sample pairs and RS analysis vote together only when both rates are at least 0.15.
+
+\subsection{What the automated tests lock}
+
+The pytest modules check behaviour that a single picture would hide. The container tests check that a password failure, a truncated header, a Reed--Solomon failure, and a SHA-256 mismatch each refuse the payload. The image API tests check the capacity error and the PNG result. The steganalysis tests check the voting rule, including the requirement that chi-square does not decide the verdict. The Playwright spec checks that the browser result remains a lossless PNG.
+
+Those tests are the evaluation of the path a person can run. They answer whether the bytes come back, whether a bad password is refused, and whether the detectors vote only when they are allowed to.

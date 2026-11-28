@@ -1,0 +1,110 @@
+\section{Cryptography, integrity, and the container}
+\label{sec:crypto}
+
+These steps sit in the middle of the pipeline, after the fit check and before the bits are written. They are the same whether the last stage writes colour samples or a line of text. The numbers below are fixed. A user does not tune them from the screen.
+
+\subsection{From a password to a key}
+
+The user types a password. That string is not used as the AES key. It is the wrong length, and a direct use of it would be cheap to guess. The pipeline stretches it with PBKDF2-HMAC-SHA256, the standard password-based derivation~\cite{nistkdf}.
+
+\begin{table}[ht]
+\centering
+\caption{Key derivation and cipher constants.}
+\label{tab:kdf}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Parameter & Value \\
+\midrule
+KDF & PBKDF2-HMAC-SHA256 \\
+Iterations & 100{,}000 \\
+Salt & 16 bytes, from the operating system's random source \\
+Key length & 32 bytes (AES-256) \\
+Nonce & 12 bytes, fresh for every encryption \\
+Tag & 16 bytes, the GCM authentication tag \\
+Associated data & Empty \\
+Blob layout & salt $\|$ nonce $\|$ ciphertext $\|$ tag \\
+Overhead & 44 bytes, plus the ciphertext which has the plaintext's length \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+One hundred thousand iterations is the cost paid on every embed and every extract. Guessing a password means repeating that derivation. The salt is stored in the blob, so extract does not need a second channel to remember it. Two embeds of the same message under the same password produce different blobs, because the salt and the nonce are new each time.
+
+SHA-256 is also used for a second, smaller job~\cite{fips180}. When an experiment scrambles the order of samples, the scramble is seeded from a hash of the password. That seed only chooses positions. It is not the encryption key, and the ordinary image path does not use it. The ordinary path writes in reading order.
+
+A blank password still runs the outer seal, using a key derived from the empty string. That seal detects a damaged file. It does not hide the container from someone who knows the format. A real password adds the inner seal as well, and that is the layer that hides the container header.
+
+\subsection{AES-256-GCM}
+
+The cipher is AES with a 256-bit key, in Galois/Counter Mode~\cite{nistgcm}. The ciphertext is the same length as the plaintext, and a 16-byte tag is attached. On the way back the tag is checked before any bytes are returned. A wrong password, a flipped bit, or a cut-off file fails the check, and the pipeline returns an error rather than a guess. The browser and the Python service use the same layout, so either side can open a file the other side sealed.
+
+Each encryption draws a fresh 12-byte nonce. The service does not keep a counter between requests, so the nonce comes from the random source together with the salt. The 44 bytes of salt, nonce, and tag are part of the capacity sum. When a password is set, the image path pays that overhead twice: once around the container, and once around the short outer frame.
+
+\subsection{Two checksums, two jobs}
+
+Integrity is checked twice, and the two checks are not substitutes.
+
+The container header stores SHA-256 of the original payload bytes. The digest is taken before the error-correcting code. After those steps are undone, the length must match the header and a fresh SHA-256 must match the stored digest. That answers the user-level question: are these the bytes that were hidden?
+
+The short outer header stores a CRC-32 of the container it frames. CRC-32 is a fast checksum, not a cryptographic hash, and the header that holds it is readable without the password. Its job is to reject a read that only looked like a header, for example a guess of the wrong number of bits per sample. The reader accepts the frame only when the CRC matches.
+
+The GCM tag is the check that notices tampering of the sealed bytes. SHA-256 notices a container that opened into the wrong secret. CRC-32 notices a frame that was read at the wrong width. Each one guards a different stage of the pipeline.
+
+\subsection{Reed--Solomon RS(255, 223)}
+
+The error-correcting code is Reed--Solomon RS(255,\,223)~\cite{reedsolomon}. Each block carries 223 bytes of data and 32 bytes of parity, and it can repair 16 damaged bytes in that block. The body grows by about fourteen percent. A short message pays one full parity block of 32 bytes.
+
+The code is applied to the payload before the header is attached. When a password is set, encryption then covers the header and the coded body together. On the PNG this path writes, the samples are stored exactly, so a later flipped bit is caught by the AES-GCM tag. The Reed--Solomon bytes stay in the container as part of the same layout the extractor expects. Section~\ref{sec:image} is the write that follows.
+
+\subsection{The version-2 header}
+
+Table~\ref{tab:header} is the fixed part of the header. It is 50 bytes, with multi-byte numbers stored big-endian, so the browser and the server read the same fields. The file name and the media type follow it. A typed message has neither, so the header stays 50 bytes.
+
+\begin{table}[ht]
+\centering
+\caption{HSTG version-2 header, fixed portion.}
+\label{tab:header}
+\begin{tabular}{@{}rllr@{}}
+\toprule
+Offset & Field & Size & Notes \\
+\midrule
+0 & Magic & 4 & ASCII \texttt{HSTG} \\
+4 & Version & 1 & 2 \\
+5 & Flags & 1 & bits for encrypted and ECC \\
+6 & Payload type & 1 & 0 message, 1 text file, 2 image \\
+7 & ECC scheme & 1 & 0 none, 1 means RS(255,\,223) \\
+8 & Preset tier & 1 & lossless \\
+9 & Reserved & 1 & written as zero \\
+10 & Payload size & 4 & original length, before the error-correcting code \\
+14 & File-name length & 2 & bytes of UTF-8 that follow \\
+16 & MIME length & 2 & bytes of UTF-8 after the file name \\
+18 & SHA-256 & 32 & digest of the original payload \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+One flag byte records the optional stages that ran: encryption, and the Reed--Solomon code. Extraction reads those flags and undoes only the stages that ran. With a password the flags sit inside the sealed container.
+
+The 14-byte outer frame is separate. It carries the marker, the version, the length, and the CRC-32, and it stays readable at the start of the colour samples. The reader can then collect the right number of bits and check the frame before it tries the password. The cost is that the marker itself can be recognised. Section~\ref{sec:detect} uses that fact.
+
+\subsection{Worked size of a short message}
+
+Consider a 64-byte text message and a non-empty password. The body enters Reed--Solomon as 64 bytes and leaves as 96 bytes. The header is 50 bytes because a text message has no file name and no MIME type. Header plus body is 146 bytes. The inner AES-GCM layer adds 44 bytes, so the container is 190 bytes. The spatial embedder encrypts those 190 bytes, adding another 44, and prepends 14 bytes of version-1 header. The bit stream is 248 bytes, or 1{,}984 bits. At one bit per channel that is 1{,}984 samples, which is 662 pixels of a raster. On a megapixel photograph the write occupies a small prefix. The rest of the pixels are identical to the cover.
+
+If the user leaves the password empty, the inner 44 bytes are not added, and the outer encryption still is. The visible version-1 header is present in both cases. The SHA-256 in the version-2 header is of the original 64 bytes in both cases.
+
+This arithmetic is the capacity check in miniature. The fitter does not ask whether 64 bytes fit in the image. It asks whether the framed, coded, encrypted blob fits.
+
+\subsection{Order of operations}
+
+The live container order is fixed.
+
+\begin{enumerate}
+\item Hash the original bytes with SHA-256.
+\item Encode the body with RS(255,\,223).
+\item Pack the version-2 header in front of the coded body.
+\item If a password is set, encrypt the whole container with AES-256-GCM.
+\item For the picture write, encrypt that result again, attach the version-1 header and its CRC-32, and embed.
+\end{enumerate}
+
+Decode runs the reverse and checks the CRC-32, the GCM tag, the Reed--Solomon decode, the length, and the SHA-256 before it returns bytes.

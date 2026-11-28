@@ -1,0 +1,185 @@
+\section{Types of LSB embedding}
+\label{sec:types}
+
+The types in this chapter all leave the receiver with a simple reading rule. In the replacement family the receiver reads bits that were written in place. In the matching family the receiver reads parities that were steered into place. In the differencing family the receiver recomputes a difference and interprets a range. The families can be mixed inside one block of pixels, and the mixes are where the newer image papers tend to live. The security story does not get mixed away. A hybrid that still overwrites a parity inherits the test that was built for that overwrite, on top of whatever new trace the range rule added.
+
+\subsection{Replacement, one bit}
+
+Take a cover pixel $x$ with integer gray level, and a message bit $m$. One-bit replacement produces
+\begin{equation}
+\label{eq:replace}
+y = 2\lfloor x/2 \rfloor + m.
+\end{equation}
+The lowest bit of $y$ is $m$. The higher bits are the higher bits of $x$. The error $y-x$ is in $\{-1,0,+1\}$, and it is zero when the parity of $x$ was already $m$.
+
+The direction of a nonzero error is forced. If $m = 1$ and $x$ is even, $y = x+1$. The pixel never moves to $x-1$, even when $x-1$ would have been closer to some other goal, because $x-1$ has the wrong parity for this rule. If $m = 0$ and $x$ is odd, $y = x-1$. This is the asymmetry Luo and coauthors still treat as the founding defect of spatial steganography \cite{luo2024survey}. It is also why a pair of gray levels is a closed system. Write $x = 2k$ or $x = 2k+1$. Equation~\eqref{eq:replace} maps that pair to itself. A pixel of value $2k$ can become $2k+1$. It cannot become $2k-1$ under replacement, and a pixel of value $2k+1$ cannot become $2k+2$.
+
+A short count makes the closure obvious. Suppose a cover patch holds the eight pixels
+\[
+10,\ 10,\ 10,\ 12,\ 14,\ 11,\ 21,\ 21
+\]
+and the sender writes the message bits $1,0,1,1,0,1,0,1$ in that order. The stego patch is
+\[
+11,\ 10,\ 11,\ 13,\ 14,\ 11,\ 20,\ 21.
+\]
+Inside the pair of values $(10,11)$ the cover had three tens and one eleven. The stego patch has one ten and three elevens. The sum is still four. The pair $(20,21)$ had two twenty-ones. It ends with one twenty and one twenty-one. The sum is still two. Nothing in the patch jumped from the tens into the twenties. A detector that watches those sums, and watches whether the two members of a pair are more equal than a natural image would be, is watching a quantity the embedding itself conserves or flattens. Westfeld and Pfitzmann built the early practical attack on exactly that flattening \cite{westfeld2000}.
+
+Scattered replacement and sequential replacement obey the same local rule and create different global pictures. Scattered replacement, driven by a key, touches a pseudorandom subset and leaves the estimate of a single rate meaningful. Sequential replacement fills a prefix of the raster. The local asymmetry is then strong at the start of the scan and absent after the message ends. A test that slides along the scan and watches its statistic collapse was, from the beginning, a way to estimate length for the sequential habit \cite{westfeld2000}. Products still use that habit because it is easy to program and easy to explain. Chapter~\ref{sec:practice} comes back to the cost.
+
+\subsection{Several bit planes}
+
+$k$-bit replacement generalizes \eqref{eq:replace}. The sender clears the lowest $k$ bits and writes a $k$-bit message chunk $m$:
+\begin{equation}
+\label{eq:kreplace}
+y = 2^{k}\lfloor x/2^{k} \rfloor + m, \qquad 0 \le m < 2^{k}.
+\end{equation}
+The receiver reads $y \bmod 2^{k}$. Capacity is $k$ bits per visited pixel. The mean squared error on a full random write is \eqref{eq:mse-k} in the previous chapter, so the visual budget collapses quickly. Two bits are still often described as acceptable on photographs. Four bits are a method for textured regions, for palette tricks, or for a demonstration that capacity and invisibility were never the same axis.
+
+The structural picture widens from pairs to residue classes modulo $2^{k}$. For $k=2$ the closed groups have four values, not two. A chi-square that only knows about even and odd pairs will see a diluted version of the signal, because the forced equalities sit inside those larger groups. Sample-pair and regular-singular estimators in their classical one-bit form are likewise aimed at one-bit replacement. Pointing them at a four-bit write and treating a wild length estimate as a failed detection is a mismatch of models, the same kind of mismatch Chapter~\ref{sec:recent} will find in much newer papers. There are extensions of structural ideas to two lowest bits. They are estimates under a stated residue model. They are not a reason to believe that writing more bits made the one-bit test quietly go away.
+
+Multi-bit writes also interact badly with the endpoints of the gray scale. A pixel at $0$ or $255$ has less room once the step size grows. One-bit matching already has to decide what to do at the endpoints, because $0$ cannot fall and $255$ cannot rise. $k$-bit replacement avoids the endpoint question inside the formula, since it never steps by $2^{k}$ on purpose, and then meets it anyway when the high bits sit near the rail and a later adjustment, such as optimal pixel adjustment, tries to add $2^{k}$ and overflows. Papers that skip the boundary case are quietly dropping the pixels where the theory is least true.
+
+\subsection{Choosing a substitution, rather than the obvious one}
+
+Replacement as written in \eqref{eq:kreplace} uses one fixed map from message chunk to residue. The message bit $1$ always becomes the residue $1$. Wang, Lin, and Lin asked whether a different map, chosen with the cover in view, could reduce the error \cite{wang2001}. If the sender is allowed to permute which message symbol lands on which residue, some permutations will sit closer to the residues the cover already has. The receiver must know the permutation. It can be a stego key, or it can be sent as a small side piece of information, and those two choices have different costs. A key costs nothing in payload and must be shared in advance. A side channel of permutation bits spends the capacity the clever map was supposed to save, unless the permutation is global and the payload is long.
+
+Wang, Lin, and Lin searched for a good substitution with a genetic algorithm, and they combined it with a local pixel adjustment that tries to repair the damage after the bits are chosen \cite{wang2001}. The search is doing real work: the space of substitutions grows as the factorial of $2^{k}$, which for $k=4$ is already large enough that an exhaustive search is the wrong tool and a genetic search is a plausible one. The security claim does not follow from the search. A substitution matrix changes which residue is common. It does not restore the natural dependence between a pixel and its neighbors. A detector that never assumed a particular message-to-residue map, and that looks at smoothness or at neighbor prediction, is not aimed at the matrix. It is aimed at the fact that the low bits were set by a payload.
+
+Chang, Hsiao, and Chan took the same optimization seriously as an optimization \cite{chang2003}. Dynamic programming finds an optimal substitution for the declared cost without the randomness and the tuning of a genetic search. That is a genuine improvement in the 2003 paper's own terms. It runs faster and it reaches the optimum of the problem Wang, Lin, and Lin had posed. It also clarifies the ceiling. Once the optimum substitution is in hand, whatever error remains is the error of the problem, not the error of a weak search. If that residual error is still a structured write of payload bits into a bit plane, the forensic problem has not moved. Later LSB papers sometimes rediscover a metaheuristic, a swarm, a genetic loop, an annealing schedule, and report the similarity gain against plain replacement. Chang, Hsiao, and Chan are the reminder that the gain has a best case, and that the best case was already computable for the substitution problem by dynamic programming two decades ago.
+
+\subsection{Optimal pixel adjustment}
+
+Chan and Cheng start from plain substitution and then allow a second step that does not disturb the embedded bits \cite{chan2004}. After $k$ bits have been written, the error $e = y - x$ lies in a range of width $2^{k}$. Adding or subtracting $2^{k}$ changes the higher part of the pixel and leaves $y \bmod 2^{k}$ untouched, so the receiver's reading rule survives. Among the candidates that keep the embedded bits, the sender picks the one closest to the cover, provided it stays inside $0$ to $255$.
+
+The effect on mean squared error is large because a bad residue replacement can sit almost $2^{k}$ away from the cover, and the adjustment pulls that pixel back across the boundary to within $2^{k-1}$ in the typical interior case. Chan and Cheng's analysis concludes that the weighted squared error under this optimal pixel adjustment process falls below half of the squared error of plain substitution, at a small extra cost in arithmetic \cite{chan2004}. For a sender who cares about similarity at a fixed multi-bit payload, this is the right kind of paper. The rule is simple, the gain is in the quantity the rule optimizes, and the extraction algorithm does not get more complicated.
+
+The forensic reading is less flattering, and it needs to be said next to the formula so the formula is not asked to do a job it never had. Optimal pixel adjustment still begins with a replacement. The low bits are the message. Any test that reads structure in those bits, or that predicts a pixel from its neighbors and looks at the residual, still has a signal. The adjustment can also add a signal of its own. Pixels that were pushed by $2^{k}$ now differ from a neighbor-predictor by a larger, more systematic amount than a one-level match would. A similarity gain and a detection loss can arrive together. Chan and Cheng did not claim to have solved detection. The papers that cite the adjustment process as if a higher peak signal to noise ratio were a security result are making a claim the 2004 analysis does not contain.
+
+\subsection{Matching}
+
+Matching keeps the reading rule and drops the forced direction. The sender wants the parity of $y$ to equal $m$. If the parity of $x$ is already $m$, then $y = x$. If it is not, then $y = x+1$ or $y = x-1$, with the choice made by a shared random bit, by a rule that balances the histogram, or by a preference for the side that stays inside the gray scale. The receiver reads the parity of $y$ and does not need to know which way the step went.
+
+Figure~\ref{fig:step} draws the difference on a single pixel. Replacement that must store a one into an even pixel has one legal destination. Matching has two, and a later adaptive rule may refuse the pixel altogether when both destinations look expensive.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[x=1.2cm,y=1cm]
+  \draw[->] (0,0) -- (8.4,0);
+  \foreach \x/\lab in {0/140, 2/141, 4/142, 6/143, 8/144}{
+    \draw (\x,0.08) -- (\x,-0.08) node[below] {\small \lab};
+  }
+  \fill (4,0) circle (1.4pt);
+  \node[above] at (4,0.15) {\small cover};
+  \draw[->, thick] (4.05,0.55) -- (5.85,0.22);
+  \node[above, align=center] at (6.3,0.85) {\small replacement\\ \small has one way};
+  \draw[->, thick] (3.95,0.55) -- (2.15,0.22);
+  \node[above, align=center] at (1.7,0.85) {\small matching\\ \small may use either};
+\end{tikzpicture}
+\caption{A cover value of $142$ storing a message bit of $1$. Replacement can only move to $143$. Matching may move to $141$ or to $143$, and it moves only when the parity was wrong.}
+\label{fig:step}
+\end{figure}
+
+Because a step of $-1$ from $2k$ lands on $2k-1$, the closed pair $(2k, 2k+1)$ is no longer closed. Probability leaks into the neighboring pairs. The equality-of-bins symptom that powers the chi-square test and the sample-pair estimator is not produced by this process. A warden who runs a replacement detector on a matching image should expect a length estimate near zero, and that estimate is then evidence about the model, not evidence that the image is innocent. Sharp's keyed construction already separates the secret, which chooses positions and the sense of the modification, from the public fact that the stored bit is a parity \cite{sharp2001}. The key denies the warden the plaintext path. The additive one-level noise is still in the samples.
+
+Endpoints are the annoyance the textbook skips and every implementation meets. From $0$, a downward step does not exist. From $255$, an upward step does not exist. The sender who promised a balanced random step has to break the promise there, always stepping inward. On a dark scan of a night scene, or a saturated graphic with large regions at $0$ and $255$, the broken promise is a bias. Natural photographs have few pixels on the rail, which is why the bias hides in the usual experiment and shows up in the unusual cover.
+
+\subsection{Matching revisited, on a pair of pixels}
+
+Mielikainen's letter is short and it changed the design conversation \cite{mielikainen2006}. Independent matching spends, in expectation, one change for every two message bits, because each bit forces a change with probability one half. The letter carries two bits on a pair of pixels $(x, y)$ with fewer changes than two independent matches.
+
+One bit is the parity of the first pixel, as in ordinary matching. The second bit is a binary function of the pair, typically the parity of a sum or a similarly cheap function that the sender can influence by stepping either pixel. The sender looks at the four possibilities, the cover pair and the three neighbors obtained by stepping the first pixel, the second pixel, or in the constructions that need it a coordinated step, and chooses a pair that realizes both message bits at the smallest change count. The usual outcome is that one step sets both bits. The payload can match ordinary one-bit matching while the number of modified pixels drops. Mielikainen reports both a distortion gain and a gain against the steganalysis that existed for matching in 2006 \cite{mielikainen2006}.
+
+The second claim is time-stamped, and the time stamp matters. A reduction in change rate helps against any detector whose signal grows with the number of changes. It does not confer immunity on a detector designed after the pair rule was public, and it does not confer immunity on a feature set that looks at joint statistics of neighbors rather than at a histogram center of mass. Edge-adaptive methods in the next sections take the pair rule as the local writer and spend their novelty on which pairs are allowed to speak. When those methods are broken, they are often broken at the selection rule, while the pair writer underneath is doing what Mielikainen said it would do.
+
+\subsection{Keys, permutations, and chaotic maps}
+
+A shared key that drives a pseudorandom permutation of addresses is part of the classical design, not an enhancement from this decade. The permutation spreads a short message so that it does not occupy a conspicuous prefix, and it denies a reader without the key the easy concatenation of the bit plane into a file. Both services are real. Neither service repairs a histogram.
+
+What the newer papers add, under names that include chaotic maps and logistic iteration, is usually another pseudorandom generator. A logistic map with a secret parameter produces a sequence. The sequence picks positions, or it is used to exclusive-or the payload before embedding, or both. Exclusive-or with a keystream is a stream cipher. It belongs in the system if the payload must stay confidential after detection, and this survey is in favor of that layering for any container that might be seized. It is orthogonal to the choice of cover sample. A chaotic address sequence is a permutation with extra romance in the abstract. The tests in Chapter~\ref{sec:detect} that estimate a scattered replacement rate will treat it as the scattered case they were built for.
+
+The useful content of a keying paper is therefore not the name of the map. It is whether the key changes the change rate, the placement relative to edges, or only the order of a write that would otherwise have been sequential. Order is the sequential-versus-scattered distinction. Placement relative to content is the adaptive family. A paper that changes only the order should be compared with keyed replacement, not with Luo, Huang, and Huang, and not with a cost function.
+
+\subsection{Pixel-value differencing}
+
+Wu and Tsai do not set a fixed number of bits per pixel \cite{wu2003}. They take a pair of neighboring pixels, compute the absolute difference, and let the size of that difference choose how many secret bits the pair will carry. A small difference, the kind a smooth region produces, falls in a range that carries few bits. A large difference, the kind an edge produces, falls in a range that carries more. After the bits are written, the pixels are adjusted so the new difference lands in the same range. The receiver recomputes the difference, reads the range, and extracts the bits. Smooth regions are disturbed less. Busy regions do more of the work. That is the adaptive idea in an early and very clear form.
+
+The trace is as clear as the idea. The ranges are fixed partitions of the difference axis. Forcing a new difference to stay inside a range changes the histogram of differences at the boundaries. Natural difference histograms are smooth. A histogram that has been pushed into bins according to a published range table develops steps or piles at the cuts. The method's own extraction rule tells the warden where to look. Wu and Tsai gave the field a capacity gain on edges and, in the same design, a detector feature that does not require a learned model \cite{wu2003}. Later adaptive LSB papers are, in part, attempts to keep the capacity idea and lose the step in the histogram.
+
+\subsection{Hybrids of a difference and a parity}
+
+Pure differencing starves the smooth pairs, because a difference near zero is allowed only a thin range and therefore few bits. Wu, Wu, Tsai, and Hwang combine the two mechanisms inside one scheme \cite{wu2005}. Where the difference is small they fall back on LSB replacement, which can still carry a bit in a flat region. Where the difference is large they use the differencing rule, which pays for capacity with a change the edge can absorb. The receiver needs the same threshold the sender used, so the switch is deterministic given the stego pair, or it is arranged so that the stego pair still signals which rule was applied.
+
+This is a capacity paper, and as a capacity paper it answers a real defect of pure differencing. The forensic inheritance is the sum of the parents. The smooth regions are replacement regions, so a pair-of-values test restricted to low-difference pairs still has a classical target. The busy regions are differencing regions, so a difference histogram still has its steps, now perhaps only on the pairs that took that branch. A hybrid does not average two leaks into a milder leak. It offers a warden two tests and a spatial rule for where to apply each.
+
+Jung pushes the same marriage into the bit plane of each pixel \cite{jung2018}. A pair of pixels is split, conceptually, into a high part and a low part. The low part, two bits in the usual statement of the scheme, carries a replacement payload. The high part carries a differencing payload. Capacity rises because both parts of the word are asked to work. Visual quality is defended by keeping the low-part changes small and the high-part changes inside ranges the difference can justify. The reading rule is public once the split is public. A detector that builds features on the pixel-difference histogram, knowing that two bits were handled by replacement and the rest by a range rule, is aimed at the scheme rather than at steganography in the abstract. Jung's contribution is the capacity construction. The evaluation of that construction as a covert channel depends on tests the capacity construction does not replace.
+
+\subsection{Edge-adaptive matching}
+
+Luo, Huang, and Huang take Mielikainen's pair writer and wrap it in a selection rule \cite{luo2010,mielikainen2006}. Consecutive pixels form pairs. A pair is eligible when the absolute difference is at least some threshold $T$. The sender chooses $T$ from the payload. A short payload produces a high $T$, so only sharp edges are eligible, and smooth pairs are left untouched. A long payload lowers $T$ until enough pairs exist. The receiver can recompute differences. The threshold has to be recovered as well, which the scheme arranges by the way pairs are visited and by storing the small amount of side information the visit requires. On a large set of natural images, and against both targeted and universal steganalysis available at the time, they report a clear gain over earlier LSB-style embedders and over differencing methods, together with a similarity gain at the same payload \cite{luo2010}.
+
+This is the point in the LSB literature where the security experiment becomes more convincing than a similarity table. The paper names detectors, uses thousands of images, and compares against methods a reader can identify. The gain is what one would hope from refusing to write on flats. It is also a gain against a particular generation of detectors. It is not a geometric law.
+
+Zhu, Zhang, and Wan supply the follow-up that the selection rule invites \cite{zhu2013}. Because eligibility is a cut on the difference, the histogram of pixel-value differences is not left in its natural shape. Differences that were just below the cut and differences that were just above it do not participate equally, and the embedding modification on the eligible side moves mass in a way a cover histogram does not. Zhu, Zhang, and Wan design a detector around that abnormal pile in the difference histogram and report that it defeats the edge-adaptive scheme. The lesson is structural, and it repeats the lesson of Wu and Tsai. A hard threshold that the receiver must be able to recompute is a threshold the warden can recompute. Soft costs, introduced in the next chapter, are partly a way to stop publishing the cut.
+
+\subsection{A table of the families}
+
+Table~\ref{tab:families} compresses the chapter. The column that should decide a design argument is the last one. The column that decides a demo is the similarity column, and it is omitted on purpose, because Chapter~\ref{sec:measures} already computed it for the one-bit case.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.5cm}>{\raggedright\arraybackslash}p{3.3cm}>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}p{4.2cm}@{}}
+\toprule
+Family & What is written & What stays true & Where a test bites \\
+\midrule
+One-bit replacement &
+Parity overwritten &
+Pairs $(2k,2k+1)$ stay closed &
+Chi-square, sample pairs, RS, weighted stego \\
+\addlinespace
+$k$-bit replacement &
+Low $k$ bits overwritten &
+Residue classes modulo $2^{k}$ stay closed &
+One-bit tests dilute. Residue-aware tests do not \\
+\addlinespace
+Substitution search &
+A permuted residue map &
+Low bits still carry payload &
+Neighbor models ignore the permutation \\
+\addlinespace
+Pixel adjustment &
+Low bits, then $\pm 2^{k}$ repair &
+Reading rule unchanged &
+Replacement trace, plus a larger residual where the repair fired \\
+\addlinespace
+Matching &
+Parity steered by $\pm 1$ &
+Pairs are not closed &
+Histogram characteristic function, calibrated adjacency \\
+\addlinespace
+Paired matching &
+Two bits on one pair, fewer changes &
+A known function of the pair &
+Selection channel once the pair rule is public \\
+\addlinespace
+Differencing &
+Range of a difference &
+Range table is public &
+Steps in the difference histogram \\
+\addlinespace
+Hybrid &
+Replacement on flats, ranges on edges, or both in one word &
+The switch rule is public &
+Both parental traces, each on its region \\
+\addlinespace
+Edge-adaptive matching &
+Paired matching on pairs above a cut &
+The cut depends on the payload &
+A pile in the difference histogram at the cut \\
+\bottomrule
+\end{tabular}
+\caption{The LSB families in this chapter, named by the invariant a detector can hold onto. Similarity scores are a separate axis and are derived in Chapter~\ref{sec:measures}.}
+\label{tab:families}
+\end{table}
+
+Two absences in the table are deliberate. There is no row for ``LSB with a chaotic map,'' because a map that only permutes addresses does not change the invariant. There is no row for ``LSB with encryption,'' because a cipher changes the message bits into random bits, which is the case the detectors already analyze. Both techniques belong in a built system. They do not belong in a taxonomy of embedding traces.

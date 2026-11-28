@@ -17,8 +17,7 @@ The presets are:
 
 NOTE: The legacy light/standard/heavy presets (QF 95/85/75) remain as
 internal engine presets for the DCT-QIM image engine. They are mapped from
-the carrier preset at encode time. The video engine maps carrier presets
-to CRF values (18/23/28).
+the carrier preset at encode time.
 """
 from __future__ import annotations
 
@@ -30,8 +29,6 @@ from typing import Dict, List, Optional
 class CarrierModality(str, Enum):
     """Cover modality this carrier preset applies to."""
     IMAGE = "image"
-    VIDEO = "video"
-    BOTH = "both"
 
 
 class CarrierPresetId(str, Enum):
@@ -52,7 +49,7 @@ class CarrierPreset:
     id: CarrierPresetId
     label: str
     description: str
-    modality: CarrierModality = CarrierModality.BOTH
+    modality: CarrierModality = CarrierModality.IMAGE
 
     # Payload compression default for this carrier (can be overridden by
     # explicit `payload_compression` parameter at encode time).
@@ -65,10 +62,6 @@ class CarrierPreset:
     # Image engine mapping (for JPEG covers)
     image_quality_factor: int = 85  # QF for the DCT-QIM engine
     image_derate: float = 0.6       # reliability derate at this QF
-
-    # Video engine mapping
-    video_crf: int = 23
-    video_derate: float = 1.0       # video uses raw mid-band eligibility
 
     # LSB spatial engine (for PNG/BMP covers in lossless preset)
     lsb_bits_per_channel: int = 1   # max 3; 1 = maximum PSNR
@@ -92,14 +85,12 @@ CARRIER_PRESETS: Dict[CarrierPresetId, CarrierPreset] = {
         id=CarrierPresetId.CHAT_STANDARD,
         label="Chat standard",
         description="WhatsApp/Messenger default upload — aggressive recompression expected.",
-        modality=CarrierModality.BOTH,
+        modality=CarrierModality.IMAGE,
         payload_compression_default="DEFLATE",
         supports_lossless_transfer=False,
         expects_downstream_reencode=True,
         image_quality_factor=75,   # conservative QF for chat re-encode survival
         image_derate=0.4,          # heavy derate: only ~40% of eligible blocks used
-        video_crf=28,
-        video_derate=1.0,
         safety_margin_ratio=0.10,  # 10% margin for hostile recompression
         warnings=[
             "Survives: WhatsApp/Messenger default re-encode (~Q60-70)",
@@ -111,14 +102,12 @@ CARRIER_PRESETS: Dict[CarrierPresetId, CarrierPreset] = {
         id=CarrierPresetId.CHAT_HD,
         label="Chat HD",
         description="WhatsApp/Messenger HD toggle — moderate recompression.",
-        modality=CarrierModality.BOTH,
+        modality=CarrierModality.IMAGE,
         payload_compression_default="DEFLATE",
         supports_lossless_transfer=False,
         expects_downstream_reencode=True,
         image_quality_factor=85,
         image_derate=0.6,
-        video_crf=23,
-        video_derate=1.0,
         safety_margin_ratio=0.07,
         warnings=[
             "Survives: WhatsApp/Messenger HD re-encode (~Q80-85)",
@@ -132,25 +121,22 @@ CARRIER_PRESETS: Dict[CarrierPresetId, CarrierPreset] = {
         description=(
             "Maximum direct-extraction capacity for byte-preserving transfer. "
             "PNG/BMP covers use lossless LSB spatial embedding; JPEG covers use "
-            "the highest DCT QF (95). Video uses CRF 18 (near-lossless). "
+            "the highest DCT QF (95). "
             "The generated file extracts perfectly when copied bit-for-bit "
             "(pendrive, local disk, LAN). It does NOT survive any lossy re-encode."
         ),
-        modality=CarrierModality.BOTH,
+        modality=CarrierModality.IMAGE,
         payload_compression_default="NO_COMPRESSION",
         supports_lossless_transfer=True,
         expects_downstream_reencode=False,
         image_quality_factor=95,
         image_derate=1.0,      # full reliability at QF 95
-        video_crf=18,
-        video_derate=1.0,
         lsb_bits_per_channel=1,
         safety_margin_ratio=0.0,  # no margin needed for direct extraction
         warnings=[
             "Survives: lossless round-trips (PNG/BMP re-save), NO lossy re-encode",
             "NOT guaranteed to survive: WhatsApp, Messenger, social media, any re-encode",
             "Payload compression default: NO COMPRESSION (max capacity)",
-            "Video: CRF 18 (near-lossless) — extracts perfectly if NOT re-encoded",
         ],
     ),
 }
@@ -170,7 +156,7 @@ def list_carrier_presets(modality: Optional[CarrierModality] = None) -> List[Car
     """List all carrier presets, optionally filtered by modality."""
     presets = list(CARRIER_PRESETS.values())
     if modality is not None:
-        presets = [p for p in presets if p.modality == modality or p.modality == CarrierModality.BOTH]
+        presets = [p for p in presets if p.modality == modality]
     return presets
 
 
@@ -181,11 +167,6 @@ def list_carrier_presets(modality: Optional[CarrierModality] = None) -> List[Car
 def carrier_preset_to_image_qf(preset_id: CarrierPresetId) -> int:
     """Map a carrier preset to the image DCT-QIM quality factor."""
     return get_carrier_preset(preset_id).image_quality_factor
-
-
-def carrier_preset_to_video_crf(preset_id: CarrierPresetId) -> int:
-    """Map a carrier preset to the video engine CRF."""
-    return get_carrier_preset(preset_id).video_crf
 
 
 def carrier_preset_to_payload_compression_default(preset_id: CarrierPresetId) -> str:

@@ -1,13 +1,16 @@
 /**
- * Classical LSB steganalysis client — POST /api/stego/analyze.
+ * Steganalysis client — POST /api/stego/analyze.
  *
- * Raw fetch (same as encode) so we are not blocked on Orval regen. The
- * Vite dev proxy forwards /api to the FastAPI backend.
+ * The server sniffs the carrier and runs the suite that can see it. Lossless
+ * images still return the classical LSB scores.
  */
 import { StegoApiError } from "@/lib/stego-api";
+import { apiUrl } from "@/lib/api-config";
 
-export type AnalyzeVerdict = "likely_clean" | "lsb_suspected";
+export type AnalyzeVerdict = "likely_clean" | "lsb_suspected" | "stego_suspected" | "inconclusive";
+export type MediaKind = "lossless_image" | "jpeg" | "text";
 export type SequentialWsDecision = "clean" | "suspicious" | "inconclusive";
+export type SuiteDecision = "clean" | "suspicious" | "inconclusive" | "not_applicable";
 
 export interface AnalyzeDetectorResult {
   detected: boolean;
@@ -52,15 +55,43 @@ export interface HstgHeaderScan {
   version?: number | null;
 }
 
+export interface SuiteReport {
+  id: string;
+  decision: SuiteDecision;
+  score: number;
+  mode: string;
+  limitations: string[];
+  placement?: string | null;
+  estimates?: Record<string, number | string | null> | null;
+}
+
+export interface SuspectedMode {
+  mode: string;
+  placement?: string | null;
+  evidence: string[];
+  estimates?: Record<string, number | string | null> | null;
+}
+
+export interface NotTestedMode {
+  mode: string;
+  reason: string;
+}
+
 export interface AnalyzeResponse {
   verdict: AnalyzeVerdict;
-  chi_square: AnalyzeDetectorResult;
-  sample_pairs: AnalyzeDetectorResult;
-  rs_analysis: AnalyzeDetectorResult;
-  primary_sets: AnalyzeDetectorResult;
-  sequential_ws: SequentialWsResult;
-  hstg_header: HstgHeaderScan;
+  media_kind: MediaKind;
+  suspected_modes: SuspectedMode[];
+  suites: SuiteReport[];
+  not_tested: NotTestedMode[];
+  chi_square?: AnalyzeDetectorResult | null;
+  sample_pairs?: AnalyzeDetectorResult | null;
+  rs_analysis?: AnalyzeDetectorResult | null;
+  primary_sets?: AnalyzeDetectorResult | null;
+  sequential_ws?: SequentialWsResult | null;
+  hstg_header?: HstgHeaderScan | null;
 }
+
+const VERDICTS: AnalyzeVerdict[] = ["likely_clean", "lsb_suspected", "stego_suspected", "inconclusive"];
 
 function parseErrorBody(text: string): { detail: string; code?: string } {
   try {
@@ -73,12 +104,16 @@ function parseErrorBody(text: string): { detail: string; code?: string } {
   }
 }
 
-export async function runAnalyze(file: File, signal?: AbortSignal): Promise<AnalyzeResponse> {
+export async function runAnalyze(
+  input: { file?: File | null; text?: string | null },
+  signal?: AbortSignal,
+): Promise<AnalyzeResponse> {
   const formData = new FormData();
-  formData.append("cover", file);
+  if (input.file) formData.append("cover", input.file);
+  if (input.text && input.text.trim()) formData.append("text", input.text);
   let response: Response;
   try {
-    response = await fetch("/api/stego/analyze", { method: "POST", body: formData, signal });
+    response = await fetch(apiUrl("/api/stego/analyze"), { method: "POST", body: formData, signal });
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") {
       throw new StegoApiError("Request cancelled.", undefined, "ABORTED");
@@ -90,17 +125,22 @@ export async function runAnalyze(file: File, signal?: AbortSignal): Promise<Anal
     throw new StegoApiError(parsed.detail, response.status, parsed.code);
   }
   const body = (await response.json()) as Partial<AnalyzeResponse>;
-  if (body.verdict !== "likely_clean" && body.verdict !== "lsb_suspected") {
+  if (!body.verdict || !VERDICTS.includes(body.verdict)) {
     throw new StegoApiError("Unexpected analyze response.");
   }
-  if (!isDetector(body.chi_square) || !isDetector(body.sample_pairs) || !isDetector(body.rs_analysis) || !isDetector(body.primary_sets)) {
-    throw new StegoApiError("Analyze response is missing a detector score. Restart the API and try again.");
+  if (!body.media_kind || !Array.isArray(body.suspected_modes) || !Array.isArray(body.suites) || !Array.isArray(body.not_tested)) {
+    throw new StegoApiError("Analyze response is missing the suite summary. Restart the API and try again.");
   }
-  if (!isSequentialWs(body.sequential_ws)) {
-    throw new StegoApiError("Analyze response is missing sequential WS. Restart the API and try again.");
-  }
-  if (!isHstgHeader(body.hstg_header)) {
-    throw new StegoApiError("Analyze response is missing the HSTG header scan. Restart the API and try again.");
+  if (body.media_kind === "lossless_image") {
+    if (!isDetector(body.chi_square) || !isDetector(body.sample_pairs) || !isDetector(body.rs_analysis) || !isDetector(body.primary_sets)) {
+      throw new StegoApiError("Analyze response is missing a detector score. Restart the API and try again.");
+    }
+    if (!isSequentialWs(body.sequential_ws)) {
+      throw new StegoApiError("Analyze response is missing sequential WS. Restart the API and try again.");
+    }
+    if (!isHstgHeader(body.hstg_header)) {
+      throw new StegoApiError("Analyze response is missing the HSTG header scan. Restart the API and try again.");
+    }
   }
   return body as AnalyzeResponse;
 }

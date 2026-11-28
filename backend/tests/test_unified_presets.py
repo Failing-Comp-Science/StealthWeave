@@ -21,7 +21,6 @@ from modules.capacity.unified_presets import (
     UnifiedPresetId,
     get_unified_preset,
     is_unified_preset_token,
-    legacy_crf_to_unified,
     legacy_engine_tier_to_unified,
     legacy_qf_to_unified,
     list_unified_presets,
@@ -29,9 +28,8 @@ from modules.capacity.unified_presets import (
     unified_to_engine_preset_id,
     unified_to_jpeg_qf,
     unified_to_qim_delta,
-    unified_to_video_crf,
 )
-from modules.capacity.presets import IMAGE_PRESETS, VIDEO_PRESETS
+from modules.capacity.presets import IMAGE_PRESETS
 
 
 class TestRegistryInvariants:
@@ -48,10 +46,9 @@ class TestRegistryInvariants:
 
     def test_shared_policies_are_immutable(self):
         for preset in UNIFIED_PRESETS.values():
-            assert preset.supported_modalities == ("image", "video")
+            assert preset.supported_modalities == ("image",)
             assert preset.payload_compression_policy == "deflate_if_smaller"
             assert preset.output_format_policy == "preserve_cover_format"
-            assert preset.frame_keyframe_policy == "iframe_grid"
             assert preset.bits_per_channel == 1
             assert preset.bits_per_coefficient == 1
             assert preset.capacity_model_version == CAPACITY_MODEL_VERSION
@@ -63,9 +60,8 @@ class TestRegistryInvariants:
         local = UNIFIED_PRESETS[UnifiedPresetId.LOSSLESS]
         chat_hd = UNIFIED_PRESETS[UnifiedPresetId.CHAT_HD]
         chat_std = UNIFIED_PRESETS[UnifiedPresetId.CHAT_STANDARD]
-        # Local: lossless spatial LSB + QF95/CRF18; Chat HD: QF85/CRF23; Chat Std: QF75/CRF28.
+        # Local: QF95; Chat HD: QF85; Chat Std: QF75.
         assert local.jpeg_quality > chat_hd.jpeg_quality > chat_std.jpeg_quality
-        assert local.video_crf < chat_hd.video_crf < chat_std.video_crf
         assert local.image_derate >= chat_hd.image_derate >= chat_std.image_derate
 
     def test_ids_match_legacy_engine_tiers(self):
@@ -87,7 +83,6 @@ class TestResolution:
         assert cfg.label == "Chat Standard"
         assert cfg.engine == "spatial_lsb"
         assert cfg.jpeg_quality == 75
-        assert cfg.video_crf == 28
         assert cfg.image_derate == 0.4
         assert cfg.safety_margin_ratio == 0.10
 
@@ -112,7 +107,6 @@ class TestResolution:
         assert resolve_preset("LOSSLESS", "image", "bmp", "TEXT_MESSAGE").engine == "spatial_lsb"
         assert resolve_preset("LOSSLESS", "image", "jpeg", "TEXT_MESSAGE").engine == "spatial_lsb"
         assert resolve_preset("LOSSLESS", "image", "webp", "TEXT_MESSAGE").engine == "spatial_lsb"
-        assert resolve_preset("LOSSLESS", "video", "mp4", "TEXT_FILE").engine == "video_iframe_dct_qim"
 
     def test_compression_requested_defaults_from_policy(self):
         assert resolve_preset("LOSSLESS", "image", "png", "TEXT_MESSAGE").compression_requested is True
@@ -132,14 +126,12 @@ class TestResolution:
             resolve_preset("NOPE", "image", "jpeg", "TEXT_MESSAGE")
         with pytest.raises(ValueError):
             resolve_preset("LOSSLESS", "audio", "mp3", "TEXT_MESSAGE")
-        with pytest.raises(ValueError):
-            resolve_preset("LOSSLESS", "video", "png", "TEXT_MESSAGE")
         cfg = resolve_preset("LOSSLESS", "image", "jpeg", "IMAGE")
         assert cfg.payload_type == "IMAGE"
         assert cfg.engine == "spatial_lsb"
 
 
-class TestLegacyQfCrfMapping:
+class TestLegacyQfMapping:
     def test_qf_boundaries(self):
         assert legacy_qf_to_unified(95) == UnifiedPresetId.LOSSLESS
         assert legacy_qf_to_unified(90) == UnifiedPresetId.LOSSLESS
@@ -149,24 +141,11 @@ class TestLegacyQfCrfMapping:
         assert legacy_qf_to_unified(75) == UnifiedPresetId.CHAT_STANDARD
         assert legacy_qf_to_unified(60) == UnifiedPresetId.CHAT_STANDARD
 
-    def test_crf_boundaries(self):
-        assert legacy_crf_to_unified(18) == UnifiedPresetId.LOSSLESS
-        assert legacy_crf_to_unified(20) == UnifiedPresetId.LOSSLESS
-        assert legacy_crf_to_unified(21) == UnifiedPresetId.CHAT_HD
-        assert legacy_crf_to_unified(25) == UnifiedPresetId.CHAT_HD
-        assert legacy_crf_to_unified(26) == UnifiedPresetId.CHAT_STANDARD
-        assert legacy_crf_to_unified(28) == UnifiedPresetId.CHAT_STANDARD
-
     def test_maps_onto_existing_engine_presets(self):
-        # the unified preset QF/CRF must match an existing engine preset tier
         qf_by_tier = {p.id: p.target_quality_factor for p in IMAGE_PRESETS}
-        crf_by_tier = {p.id: p.target_crf for p in VIDEO_PRESETS}
         assert unified_to_jpeg_qf(UnifiedPresetId.LOSSLESS) == qf_by_tier["light"]
         assert unified_to_jpeg_qf(UnifiedPresetId.CHAT_HD) == qf_by_tier["standard"]
         assert unified_to_jpeg_qf(UnifiedPresetId.CHAT_STANDARD) == qf_by_tier["heavy"]
-        assert unified_to_video_crf(UnifiedPresetId.LOSSLESS) == crf_by_tier["light"]
-        assert unified_to_video_crf(UnifiedPresetId.CHAT_HD) == crf_by_tier["standard"]
-        assert unified_to_video_crf(UnifiedPresetId.CHAT_STANDARD) == crf_by_tier["heavy"]
 
     def test_qim_delta_matches_engine(self):
         assert unified_to_qim_delta(UnifiedPresetId.LOSSLESS) == 2.0

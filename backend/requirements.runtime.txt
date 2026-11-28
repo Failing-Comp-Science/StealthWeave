@@ -1,0 +1,13 @@
+# Runtime pins for the hosted API (Render free, 512 MB).
+# Torch, OpenCV, librosa, Celery, and Postgres are not imported by app.main.
+fastapi==0.109.0
+uvicorn[standard]==0.27.0
+pydantic==2.5.3
+numpy==1.26.3
+Pillow==10.2.0
+scipy==1.12.0
+scikit-image==0.22.0
+cryptography==42.0.0
+reedsolo==1.7.0
+python-multipart==0.0.9
+av==13.1.0

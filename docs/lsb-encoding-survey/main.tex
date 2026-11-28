@@ -1,0 +1,49 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1.05in]{geometry}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tikz}
+\usepackage{enumitem}
+\usepackage{setspace}
+\setstretch{1.12}
+\setlist[itemize]{topsep=0.35em,itemsep=0.2em,leftmargin=1.4em}
+\setlist[enumerate]{topsep=0.35em,itemsep=0.2em,leftmargin=1.4em}
+
+\usepackage[hidelinks]{hyperref}
+
+\title{Least Significant Bit Embedding After the Easy Years\\[0.4em]
+\large A survey of types, detectors, and the claims that outran the evidence}
+\author{Harpocrates project notes}
+\date{7 November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+Least significant bit embedding is still the method people ship, and it is no longer the method that settles a research argument. This survey follows the idea from a parity bit in a pixel, through the detectors that learned to count those parities, and on to the placement rules that tried to spend the same one-level change where a picture is already busy. Three families organize the story. Replacement writes a message bit over the parity bit and leaves a trace in pairs of gray levels. Matching steps a pixel by one only when the parity is wrong, and the step has no preferred direction. Adaptive rules keep a small step and choose the address, usually an edge or a patch of texture. Papers from the last few years are read against that history. A large share of them report a peak signal to noise ratio that the one-bit formula already predicts, and a detector score taken from a network trained for a different embedder. Audio and video get a shorter chapter, because the same parity trick appears there and fails in the same way once the file is recompressed. The long detection chapter walks from the chi-square pair test through sample pairs, regular and singular groups, weighted stego, adjacency features, the spatial rich model, and the residual networks that took over from hand-built features. Forty-one papers are cited. Each one is used for a claim that can be checked against the paper, and visual quality is kept apart from undetectability throughout.
+\end{abstract}
+
+\noindent\textbf{Keywords:} least significant bit, steganography, steganalysis, LSB matching, pixel-value differencing, spatial rich model.
+
+\tableofcontents
+\vspace{1em}
+
+\input{chap01-intro}
+\input{chap02-measures}
+\input{chap03-types}
+\input{chap04-successors}
+\input{chap05-recent}
+\input{chap06-audiovideo}
+\input{chap07-steganalysis}
+\input{chap08-datasets}
+\input{chap09-practice}
+\input{chap10-close}
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}

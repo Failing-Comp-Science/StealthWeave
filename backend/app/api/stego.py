@@ -6,14 +6,11 @@ Endpoints:
     POST /api/stego/encode                      (multipart: cover, payload, ...)
     POST /api/stego/decode                      (multipart: stego=<file>, password)
 
-Encode/decode dispatch on cover type:
+Encode/decode accept an image cover:
 
 * IMAGE covers use lossless LSB (PNG/BMP/JPEG/WebP/GIF decoded to RGB, PNG out).
-* VIDEO covers use the I-frame DCT-QIM engine
-  (``modules.video_stego.engine``) with an H.264 CRF re-encode, for
-  TEXT_MESSAGE / TEXT_FILE / IMAGE payloads.
 
-Both engines embed the HSTG v2 container (``modules.container``).
+The engine embeds the HSTG v2 container (``modules.container``).
 
 NOTE: implemented as POST rather than the prompt's "GET" because a browser
 cannot attach a multipart file body to a GET request via fetch/XHR. The path,
@@ -30,7 +27,6 @@ from __future__ import annotations
 import base64
 import io
 import os
-import tempfile
 from typing import Optional
 
 import numpy as np
@@ -42,8 +38,6 @@ from modules.capacity import (
     AccountingBreakdown,
     compute_accounting_breakdown,
     spatial_capacity,
-    video_capacity,
-    carrier_preset_to_video_crf,
     carrier_preset_to_payload_compression_default,
     carrier_preset_to_lsb_bpc,
     get_carrier_preset,
@@ -51,7 +45,7 @@ from modules.capacity import (
 from modules.capacity.accounting import spatial_container_budget
 from modules.capacity.dct_embedder import CapacityError, encode_jpeg, extract_payload
 from modules.capacity.image_capacity import dct_eligible_bits
-from modules.capacity.presets import IMAGE_PRESETS, VIDEO_PRESETS
+from modules.capacity.presets import IMAGE_PRESETS
 from modules.capacity.unified_presets import (
     UnifiedPresetId,
     get_unified_preset,
@@ -60,17 +54,8 @@ from modules.capacity.unified_presets import (
     resolve_preset as resolve_unified_preset,
     unified_to_container_preset,
 )
-from modules.capacity.video_capacity import VideoProbeError
 from modules.image_stego.lsb import LSBEmbedder
 from modules.metrics import psnr, ssim
-from modules.video_stego import (
-    VideoCapacityError,
-    VideoEmbedError,
-    VideoNoIFramesError,
-    embed_video,
-    extract_video,
-)
-from modules.video_stego._codec import video_psnr
 from modules.container import (
     CompressionPreset as ContainerCompressionPreset,
     CompressionPresetId,
@@ -104,11 +89,7 @@ router = APIRouter(prefix="/stego", tags=["stego"])
 # Reject absurdly large uploads early (defense-in-depth; tune per deployment).
 MAX_UPLOAD_BYTES = 256 * 1024 * 1024  # 256 MiB
 
-# Video PSNR compares this many leading frames (bounds per-encode cost).
-VIDEO_PSNR_MAX_FRAMES = 60
-
 _IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")
-_VIDEO_EXTS = (".mp4", ".webm", ".mov", ".mkv", ".ogv", ".avi", ".m4v")
 
 #: Preset id -> JPEG quality factor the DCT-QIM engine embeds at
 #: (mirrors ``presets.IMAGE_PRESETS``).
@@ -205,12 +186,9 @@ def _detect_cover_type(upload: UploadFile) -> CoverType:
     name = (upload.filename or "").lower()
     if content_type.startswith("image/") or name.endswith(_IMAGE_EXTS):
         return CoverType.IMAGE
-    if content_type.startswith("video/") or name.endswith(_VIDEO_EXTS):
-        return CoverType.VIDEO
     raise StegoError(
         StegoErrorCode.COVER_TYPE_UNSUPPORTED,
-        "Unsupported cover type. Upload an image (PNG/JPG/WebP/BMP) or a "
-        "video (MP4/WebM/MOV).",
+        "Unsupported cover type. Upload an image (PNG/JPG/WebP/BMP).",
     )
 
 
@@ -245,7 +223,6 @@ def _decode_image(data: bytes) -> np.ndarray:
 
 def _stego_headers(
     stats,
-    crf: Optional[int] = None,
     psnr_db: Optional[float] = None,
     ssim_val: Optional[float] = None,
     ber_val: Optional[float] = None,
@@ -265,8 +242,6 @@ def _stego_headers(
         headers["X-Stego-SSIM"] = f"{ssim_val:.4f}"
     if ber_val is not None:
         headers["X-Stego-BER"] = f"{ber_val:.6f}"
-    if crf is not None:
-        headers["X-Stego-CRF"] = str(crf)
     if container_bytes is not None:
         headers["X-Stego-Container-Bytes"] = str(int(container_bytes))
     if preset_id is not None:
@@ -301,66 +276,12 @@ def _preflight_container_bits(container_len: int) -> int:
     return required_bits_for_container(container_len)
 
 
-_SUPPORTED_VIDEO_CODECS = {"h264", "avc1", "hevc", "h265", "vp8", "vp9", "av1", "mpeg4", "mpeg4video"}
-
-
-def _validate_upload(data: bytes, *, is_video: bool) -> None:
+def _validate_upload(data: bytes) -> None:
     """Reject empty / oversized uploads with a stable code."""
-    empty = StegoErrorCode.VIDEO_FILE_EMPTY if is_video else StegoErrorCode.IMAGE_FILE_EMPTY
     if not data:
-        raise StegoError(empty, "Empty cover upload.")
+        raise StegoError(StegoErrorCode.IMAGE_FILE_EMPTY, "Empty cover upload.")
     if len(data) > MAX_UPLOAD_BYTES:
         raise StegoError(StegoErrorCode.UPLOAD_TOO_LARGE, "Cover file too large.")
-
-
-def _map_video_error(exc: Exception) -> StegoError:
-    """Map a video engine/probe exception to a structured StegoError.
-
-    Fine-grained so the frontend can tell a user-recoverable capacity problem
-    (fail BEFORE any output) from a probe/codec/engine failure.
-    """
-    if isinstance(exc, VideoCapacityError):
-        return StegoError(StegoErrorCode.VIDEO_CAPACITY_EXCEEDED, str(exc))
-    if isinstance(exc, VideoNoIFramesError):
-        return StegoError(StegoErrorCode.VIDEO_NO_I_FRAMES, str(exc))
-    if isinstance(exc, VideoProbeError):
-        return StegoError(StegoErrorCode.VIDEO_PROBE_FAILED, f"Could not read video: {exc}")
-    if isinstance(exc, VideoEmbedError):
-        return StegoError(StegoErrorCode.VIDEO_EMBED_FAILED, str(exc))
-    return StegoError(StegoErrorCode.VIDEO_EMBED_FAILED, f"Video processing failed: {exc}")
-
-
-def _probe_video_or_raise(path: str) -> dict:
-    """Probe a cover video (PyAV) and validate it is usable for embedding.
-
-    Returns a NON-SENSITIVE diagnostic dict (codec/pixfmt/dims/fps/frame count/
-    keyframes). Raises structured errors for empty/formatless/codec-unsupported/
-    no-I-frame inputs so the endpoint fails cleanly BEFORE building a container.
-    """
-    try:
-        from modules.video_stego._codec import probe_video
-
-        width, height, fps, nb_frames, keyframes = probe_video(path)
-    except Exception as exc:  # noqa: BLE001 - PyAV open/decode failure
-        raise StegoError(
-            StegoErrorCode.VIDEO_PROBE_FAILED,
-            f"Could not read this video (probe failed): {exc}",
-        )
-    if nb_frames <= 0 or width <= 0 or height <= 0:
-        raise StegoError(
-            StegoErrorCode.VIDEO_NO_USABLE_FRAMES,
-            "Video has no decodable frames.",
-        )
-    if not keyframes:
-        raise StegoError(
-            StegoErrorCode.VIDEO_NO_I_FRAMES,
-            "Video exposes no I-frames to embed into. Re-encode with a regular "
-            "GOP (keyframe interval) and try again.",
-        )
-    return {
-        "width": width, "height": height, "fps": fps,
-        "frame_count": nb_frames, "keyframe_count": len(keyframes),
-    }
 
 
 def _image_metric_headers(
@@ -431,43 +352,22 @@ async def stego_capacity(
         CompressionPreset.NO_COMPRESSION,
         description="LEGACY: Channel compression preset (NO_COMPRESSION | CHAT_STANDARD | CHAT_HD)",
     ),
-    cover: UploadFile = File(..., description="Cover image or video"),
+    cover: UploadFile = File(..., description="Cover image"),
 ) -> CapacityResponse:
     cover_type = _detect_cover_type(cover)
     validated_payload = _validate_combo(cover_type, payload_type)
 
     data = await cover.read()
-    _validate_upload(data, is_video=cover_type == CoverType.VIDEO)
+    _validate_upload(data)
 
     unified_preset, container_preset = _resolve_requested_capacity_preset(
         preset, compression_preset
     )
 
-    if cover_type == CoverType.IMAGE:
-        rgb = _decode_image(data)
-        # Raster covers (PNG/BMP/JPEG/WebP/GIF) use lossless spatial LSB.
-        # JPEG is decoded to pixels; capacity is the same spatial budget as PNG.
-        presets = spatial_capacity(rgb, compression_preset=container_preset)
-    else:
-        suffix = os.path.splitext(cover.filename or "")[1] or ".mp4"
-        tmp_path = None
-        try:
-            with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-                tmp.write(data)
-                tmp_path = tmp.name
-            presets = video_capacity(tmp_path, compression_preset=container_preset)
-        except VideoProbeError as exc:
-            raise StegoError(StegoErrorCode.VIDEO_PROBE_FAILED, f"Could not read video: {exc}")
-        except StegoError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - probe/model failure -> structured 400
-            raise StegoError(
-                StegoErrorCode.VIDEO_PROBE_FAILED,
-                f"Could not compute video capacity: {exc}",
-            )
-        finally:
-            if tmp_path and os.path.exists(tmp_path):
-                os.unlink(tmp_path)
+    rgb = _decode_image(data)
+    # Raster covers (PNG/BMP/JPEG/WebP/GIF) use lossless spatial LSB.
+    # JPEG is decoded to pixels; capacity is the same spatial budget as PNG.
+    presets = spatial_capacity(rgb, compression_preset=container_preset)
 
     return CapacityResponse(
         cover_type=cover_type,
@@ -503,22 +403,12 @@ def _preset_with_accounting(
         overhead = container_overhead_bytes(use_ecc=True, encrypted=True)
 
         # Get the max payload for TEXT_MESSAGE at this preset
-        if cover_type == CoverType.IMAGE:
-            max_payload = preset.get("max_bytes_text_message", 0)
-            if max_payload is None or max_payload <= 0:
-                return PresetCapacity(**preset)
-            # For image DCT, available bits = eligible_blocks
-            available_bits = preset.get("eligible_blocks", 0)
-            if available_bits <= 0:
-                return PresetCapacity(**preset)
-        else:
-            max_payload = preset.get("max_bytes_per_minute_text_message", 0)
-            if max_payload is None or max_payload <= 0:
-                return PresetCapacity(**preset)
-            # Video: total available bits across the clip
-            available_bits = preset.get("usable_coeff_slots_per_iframe", 0) * preset.get("iframes_total", 0)
-            if available_bits <= 0:
-                return PresetCapacity(**preset)
+        max_payload = preset.get("max_bytes_text_message", 0)
+        if max_payload is None or max_payload <= 0:
+            return PresetCapacity(**preset)
+        available_bits = preset.get("eligible_blocks", 0)
+        if available_bits <= 0:
+            return PresetCapacity(**preset)
 
         if max_payload <= 0 or available_bits <= 0:
             return PresetCapacity(**preset)
@@ -563,24 +453,6 @@ def _resolve_preset(raw: str) -> int:
     return qf
 
 
-def _resolve_video_preset(raw: str) -> int:
-    """Video preset id -> CRF, or a bare CRF (18..32)."""
-    token = (raw or "standard").strip().lower()
-    video = next((p for p in VIDEO_PRESETS if p.id == token), None)
-    if video is not None:
-        return int(video.target_crf)
-    try:
-        crf = int(token)
-    except ValueError:
-        raise StegoError(
-            StegoErrorCode.PRESET_INVALID,
-            f"Unknown preset '{raw}'. Expected light | standard | heavy or a CRF 18-32.",
-        )
-    if not 18 <= crf <= 32:
-        raise StegoError(StegoErrorCode.PRESET_INVALID, "CRF must be in 18..32.")
-    return crf
-
-
 class _EffectiveEncodeParams:
     """Complete engine configuration resolved for ONE encode request.
 
@@ -589,7 +461,7 @@ class _EffectiveEncodeParams:
     """
 
     __slots__ = (
-        "preset_id", "preset_label", "qf", "crf", "delta", "bpc",
+        "preset_id", "preset_label", "qf", "delta", "bpc",
         "payload_comp", "container_tier_id",
     )
 
@@ -597,14 +469,13 @@ class _EffectiveEncodeParams:
         self,
         *,
         preset_id: Optional[UnifiedPresetId],
-        qf: int, crf: int, delta: float, bpc: int,
+        qf: int, delta: float, bpc: int,
         payload_comp: str,
         container_tier_id: CompressionPresetId,
     ):
         self.preset_id = preset_id
         self.preset_label = get_unified_preset(preset_id).label if preset_id else None
         self.qf = qf
-        self.crf = crf
         self.delta = delta
         self.bpc = bpc
         self.payload_comp = payload_comp
@@ -628,22 +499,26 @@ def _resolve_effective_encode_params(
          CHAT_HD) -> complete resolved configuration;
       2. legacy ``carrier_preset`` (chat_standard | chat_hd |
          lossless_high_capacity) when it is an explicit non-default choice;
-      3. legacy ``preset`` token (light | standard | heavy, or a bare QF/CRF)
+      3. legacy ``preset`` token (light | standard | heavy, or a bare QF)
          for old clients;
     then the payload-compression ladder: explicit ``payload_compression`` wins
     over the legacy ``compress`` flag wins over the preset's default.
     """
     is_image = cover_type == CoverType.IMAGE
+    if not is_image:
+        raise StegoError(
+            StegoErrorCode.COVER_TYPE_UNSUPPORTED,
+            "Unsupported cover type. Upload an image (PNG/JPG/WebP/BMP).",
+        )
 
     if is_unified_preset_token(preset_token) or _is_lossless_alias(preset_token):
         cfg = resolve_unified_preset(
-            preset_token, "image" if is_image else "video",
+            preset_token, "image",
             carrier_format, payload_type.value,
         )
         return _EffectiveEncodeParams(
             preset_id=cfg.preset_id,
-            qf=cfg.jpeg_quality if is_image else 0,
-            crf=cfg.video_crf if not is_image else 0,
+            qf=cfg.jpeg_quality,
             delta=cfg.qim_strength,
             bpc=cfg.bits_per_channel,
             payload_comp="DEFLATE",  # deflate_if_smaller policy; overridden below
@@ -653,32 +528,24 @@ def _resolve_effective_encode_params(
     if carrier_preset != CarrierPreset.CHAT_STANDARD:
         # Legacy carrier preset axis (explicit non-default choice).
         cp = get_carrier_preset(carrier_preset)
-        qf = cp.image_quality_factor if is_image else 0
-        crf = cp.video_crf if not is_image else 0
+        qf = cp.image_quality_factor
         delta = 2.0 if qf >= 90 else 1.0
-        tier = (_carrier_preset_for_qf(qf) if is_image else _carrier_preset_for_crf(crf))
+        tier = _carrier_preset_for_qf(qf)
         return _EffectiveEncodeParams(
             preset_id=None,
-            qf=qf, crf=crf, delta=delta, bpc=cp.lsb_bits_per_channel,
+            qf=qf, delta=delta, bpc=cp.lsb_bits_per_channel,
             payload_comp=cp.payload_compression_default,
             container_tier_id=tier,
         )
 
     # Legacy preset token path (old clients): light | standard | heavy, or a
-    # bare quality factor / CRF.
-    if is_image:
-        qf = _resolve_preset(preset_token)
-        crf = 0
-        tier = _carrier_preset_for_qf(qf)
-        delta = 2.0 if qf >= 90 else 1.0
-    else:
-        crf = _resolve_video_preset(preset_token)
-        qf = 0
-        tier = _carrier_preset_for_crf(crf)
-        delta = 2.0
+    # bare quality factor.
+    qf = _resolve_preset(preset_token)
+    tier = _carrier_preset_for_qf(qf)
+    delta = 2.0 if qf >= 90 else 1.0
     return _EffectiveEncodeParams(
         preset_id=None,
-        qf=qf, crf=crf, delta=delta,
+        qf=qf, delta=delta,
         bpc=carrier_preset_to_lsb_bpc(CarrierPreset.CHAT_STANDARD),
         payload_comp=None,  # legacy callers keep the compress-flag semantics
         container_tier_id=tier,
@@ -725,7 +592,7 @@ async def _assemble_payload(
         fname = os.path.basename(payload_file.filename or "payload")
         mime = payload_file.content_type or "application/octet-stream"
         return payload_bytes, ContainerPayloadType.TEXT_FILE, fname, mime
-    # IMAGE payload (image or video cover; the _validate_combo matrix rejects others)
+    # IMAGE payload (the _validate_combo matrix rejects other covers)
     if payload_image is None or not (payload_image.filename or "").strip():
         raise StegoError(StegoErrorCode.PAYLOAD_MISSING, "IMAGE payload requires a 'payload_image' upload.")
     payload_bytes = await payload_image.read()
@@ -744,63 +611,6 @@ def _carrier_preset_for_qf(qf: int) -> CompressionPresetId:
     return CompressionPresetId.LIGHT if qf >= 90 else (
         CompressionPresetId.STANDARD if qf >= 80 else CompressionPresetId.HEAVY
     )
-
-
-def _carrier_preset_for_crf(crf: int) -> CompressionPresetId:
-    return (
-        CompressionPresetId.LIGHT if crf <= 20 else
-        CompressionPresetId.STANDARD if crf <= 25 else CompressionPresetId.HEAVY
-    )
-
-
-def _encode_video(
-    data: bytes, cover_filename: str, container: bytes, crf: int, password: str,
-) -> tuple[bytes, object, Optional[float]]:
-    """Embed a prebuilt container into a video cover with an EXACT fit check.
-
-    Probes the cover (structured errors for empty/no-I-frame/probe failures),
-    verifies the serialized container fits the measured I-frame carrier pool
-    BEFORE any embed/re-encode, then runs the engine. Returns
-    ``(stego_bytes, stats, psnr_db)``. Temp files are always cleaned up.
-    """
-    suffix = os.path.splitext(cover_filename or "")[1] or ".mp4"
-    tmp_cover = None
-    tmp_stego = None
-    try:
-        try:
-            with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-                tmp.write(data)
-                tmp_cover = tmp.name
-        except OSError as exc:
-            raise StegoError(StegoErrorCode.VIDEO_TEMPFILE_FAILED, f"Could not buffer the video: {exc}")
-
-        # Probe + validate BEFORE building/embedding (fail fast, no output).
-        _probe_video_or_raise(tmp_cover)
-
-        stego_bytes, stats = embed_video(tmp_cover, container, crf, password or None)
-        if not stego_bytes:
-            raise StegoError(StegoErrorCode.VIDEO_EMBED_FAILED, "Embedding produced no output.")
-
-        psnr_db = None
-        try:
-            with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-                tmp.write(stego_bytes)
-                tmp_stego = tmp.name
-            psnr_db = video_psnr(tmp_cover, tmp_stego, max_frames=VIDEO_PSNR_MAX_FRAMES)
-        except (ValueError, OSError):
-            psnr_db = None
-        return stego_bytes, stats, psnr_db
-    except StegoError:
-        raise
-    except (VideoEmbedError, VideoProbeError) as exc:
-        raise _map_video_error(exc)
-    except Exception as exc:  # noqa: BLE001 - never leak a 500 from the video path
-        raise StegoError(StegoErrorCode.VIDEO_EMBED_FAILED, f"Video embedding failed: {exc}")
-    finally:
-        if tmp_cover and os.path.exists(tmp_cover):
-            os.unlink(tmp_cover)
-        if tmp_stego and os.path.exists(tmp_stego):
-            os.unlink(tmp_stego)
 
 
 def _encode_jpeg(rgb: np.ndarray, container: bytes, qf: int, delta: float = 1.0) -> tuple[bytes, object]:
@@ -831,10 +641,10 @@ def _encode_jpeg(rgb: np.ndarray, container: bytes, qf: int, delta: float = 1.0)
 @router.post(
     "/encode",
     responses={400: {"model": ErrorResponse}},
-    summary="Embed a payload into a cover image (spatial LSB → PNG) or video (DCT-QIM)",
+    summary="Embed a payload into a cover image (spatial LSB → PNG)",
 )
 async def stego_encode(
-    cover: UploadFile = File(..., description="Cover image or video"),
+    cover: UploadFile = File(..., description="Cover image"),
     payload_type: str = Form("TEXT_MESSAGE", description="TEXT_MESSAGE | TEXT_FILE | IMAGE"),
     # PRIMARY: the single user-facing preset axis (unified presets). Legacy
     # tokens (light | standard | heavy, or a bare QF / CRF) are still accepted
@@ -866,7 +676,7 @@ async def stego_encode(
     validated = _validate_combo(cover_type, payload_type)
 
     data = await cover.read()
-    _validate_upload(data, is_video=cover_type == CoverType.VIDEO)
+    _validate_upload(data)
 
     # ---- Resolve the single preset axis (unified, with legacy fallbacks) ---
     params = _resolve_effective_encode_params(
@@ -885,26 +695,6 @@ async def stego_encode(
         validated, message, payload_file, payload_image
     )
 
-    if cover_type == CoverType.VIDEO:
-        # ---- VIDEO cover (I-frame DCT-QIM + H.264 CRF re-encode) ----------
-        container = build_container(
-            payload_bytes, container_type,
-            compression_preset=params.container_tier_id, password=password or None,
-            original_filename=fname, mime_type=mime,
-            compress=(payload_comp == "DEFLATE"), use_ecc=True,
-        )
-        stego_bytes, stats, psnr_db = _encode_video(
-            data, cover.filename or "", container, params.crf, password
-        )
-        return Response(
-            content=stego_bytes,
-            media_type="video/mp4",
-            headers=_stego_headers(stats, crf=params.crf, psnr_db=psnr_db,
-                                   ber_val=_bit_error_rate(stats),
-                                   container_bytes=len(container),
-                                   preset_id=params.preset_id.value if params.preset_id else None),
-        )
-
     # ---- IMAGE cover: decode raster, spatial LSB, always PNG --------------
     rgb = _decode_image(data)
     container = build_container(
@@ -922,10 +712,10 @@ async def stego_encode(
     "/decode",
     response_model=DecodeResponse,
     responses={400: {"model": ErrorResponse}},
-    summary="Extract the payload hidden in a stego image or video",
+    summary="Extract the payload hidden in a stego image",
 )
 async def stego_decode(
-    stego: UploadFile = File(..., description="Stego image or video"),
+    stego: UploadFile = File(..., description="Stego image"),
     password: str = Form("", description="Password used at encode time"),
 ) -> DecodeResponse:
     data = await stego.read()
@@ -934,53 +724,20 @@ async def stego_decode(
     if len(data) > MAX_UPLOAD_BYTES:
         raise StegoError(StegoErrorCode.UPLOAD_TOO_LARGE, "Stego file too large.")
 
-    cover_type = _detect_cover_type(stego)
+    _detect_cover_type(stego)
 
-    if cover_type == CoverType.VIDEO:
-        # ---- VIDEO stego (I-frame DCT-QIM) -------------------------------
-        suffix = os.path.splitext(stego.filename or "")[1] or ".mp4"
-        tmp_stego = None
-        try:
-            with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-                tmp.write(data)
-                tmp_stego = tmp.name
-            blob = extract_video(tmp_stego, password or None)
-        except (VideoEmbedError, VideoProbeError) as exc:
-            raise StegoError(StegoErrorCode.VIDEO_PROBE_FAILED, f"Could not read video: {exc}")
-        except Exception as exc:  # noqa: BLE001 - never leak a 500 from decode
-            raise StegoError(StegoErrorCode.DECODE_RECOVERY_FAILED, f"Could not read video: {exc}")
-        finally:
-            if tmp_stego and os.path.exists(tmp_stego):
-                os.unlink(tmp_stego)
-    else:
-        # ---- IMAGE stego: PNG/BMP -> lossless LSB, else block DCT-QIM ------
-        engine = _detect_image_engine(data)
-        try:
-            blob = _extract_lsb(data, password) if engine == "lsb" else extract_payload(data)
-        except Exception as exc:  # noqa: BLE001 - not a stego image
-            raise StegoError(
-                StegoErrorCode.DECODE_NO_PAYLOAD,
-                f"Could not read a stego payload from this image: {exc}",
-            )
-        if not blob:
-            raise StegoError(
-                StegoErrorCode.DECODE_NO_PAYLOAD,
-                "No embeddable payload found in this image (no valid DCT-QIM frame).",
-            )
-        try:
-            header, payload = parse_container(blob, password=password or None)
-        except ValueError as exc:
-            raise StegoError(
-                StegoErrorCode.DECODE_RECOVERY_FAILED,
-                f"Could not recover the payload: {exc}",
-            )
-
-        return _decode_response(header, payload)
-
+    engine = _detect_image_engine(data)
+    try:
+        blob = _extract_lsb(data, password) if engine == "lsb" else extract_payload(data)
+    except Exception as exc:  # noqa: BLE001 - not a stego image
+        raise StegoError(
+            StegoErrorCode.DECODE_NO_PAYLOAD,
+            f"Could not read a stego payload from this image: {exc}",
+        )
     if not blob:
         raise StegoError(
             StegoErrorCode.DECODE_NO_PAYLOAD,
-            "No embeddable payload found in this video (no valid DCT-QIM frame).",
+            "No embeddable payload found in this image (no valid DCT-QIM frame).",
         )
     try:
         header, payload = parse_container(blob, password=password or None)
@@ -1106,7 +863,7 @@ async def stego_image_encode(
     validated = _validate_combo(cover_type, payload_type)
 
     data = await cover.read()
-    _validate_upload(data, is_video=False)
+    _validate_upload(data)
 
     # ---- Resolve the single preset axis (unified, with legacy fallbacks) ---
     params = _resolve_effective_encode_params(
@@ -1191,215 +948,39 @@ async def stego_image_decode(
     "/analyze",
     response_model=AnalyzeResponse,
     responses={400: {"model": ErrorResponse}},
-    summary="Run classical LSB steganalysis on an image",
+    summary="Run steganalysis for an image or text",
 )
 async def stego_analyze(
-    cover: UploadFile = File(..., description="Image to analyse (PNG/JPEG/BMP)"),
+    cover: Optional[UploadFile] = File(None, description="Image or text file"),
+    text: Optional[str] = Form(None, description="Pasted text or URL to analyse"),
 ) -> AnalyzeResponse:
-    """Chi-square, SPA, RS, primary sets, sequential WS, and HSTG header scan.
+    """Dispatch a detector suite from the carrier.
 
-    Verdict is this app's sequential HSTG wrapper, sequential WS, or SPA+RS.
-    Adaptive LSB and leftover JPEG DCT-QIM files may look clean. A positive
-    flag is not proof of a specific hidden file.
+    Lossless images keep chi-square, SPA, RS, primary sets, sequential WS,
+    and the HSTG header scan. JPEG files get a DCT-QIM lattice test instead
+    of SPA/RS on decoded pixels. Text runs its own suite.
     """
-    cover_type = _detect_cover_type(cover)
-    if cover_type != CoverType.IMAGE:
+    from modules.steganalysis.pipeline import AnalysisError, analyze_bytes
+
+    if cover is None and not (text and text.strip()):
         raise StegoError(
             StegoErrorCode.PAYLOAD_COMBO_INVALID,
-            "/analyze expects an image (PNG/JPEG/BMP).",
+            "Upload an image, or paste text.",
         )
-    data = await cover.read()
-    _validate_upload(data, is_video=False)
-    rgb = _decode_image(data)
-    is_jpeg = data[:3] == b"\xff\xd8\xff"
-
-    from modules.steganalysis import (
-        ChiSquareAttack,
-        PrimarySets,
-        RSAnalysis,
-        SamplePairAnalysis,
-        SequentialWS,
-        scan_sequential_hstg_header,
-    )
-
-    chi = ChiSquareAttack.detect(rgb)
-    spa = SamplePairAnalysis.detect(rgb)
-    rs = RSAnalysis.detect(rgb)
-    primary = PrimarySets.detect(rgb)
-    ws = SequentialWS.detect(rgb, mode="prefix")
-    hstg = scan_sequential_hstg_header(rgb)
-    chi_detected = bool(chi.get("detected"))
-    spa_detected = bool(spa.get("detected"))
-    rs_detected = bool(rs.get("detected"))
-    primary_detected = bool(primary.get("detected"))
-    ws_detected = bool(ws.detected)
-    hstg_found = bool(hstg.get("found"))
-    spa_rate = float(spa.get("estimated_payload", 0.0))
-    rs_rate = float(rs.get("estimated_payload", 0.0))
-    # Lossy JPEG cannot carry this app's spatial LSB (encoder writes PNG).
-    # SPA/RS on decoded JPEG also false-positive; they do not vote.
-    quantitative_agree = (not is_jpeg) and spa_rate >= 0.15 and rs_rate >= 0.15
-    verdict = (
-        "lsb_suspected"
-        if (hstg_found or ws_detected or quantitative_agree)
-        else "likely_clean"
-    )
-    return AnalyzeResponse(
-        verdict=verdict,
-        chi_square=AnalyzeDetectorResult(
-            detected=chi_detected,
-            stego_probability=float(chi.get("stego_probability", 0.0)),
-            chi2_stat=float(chi.get("chi2_stat", 0.0)),
-            prefix_detected=bool(chi.get("prefix_detected")),
-        ),
-        sample_pairs=AnalyzeDetectorResult(
-            detected=spa_detected,
-            estimated_payload=float(spa.get("estimated_payload", 0.0)),
-        ),
-        rs_analysis=AnalyzeDetectorResult(
-            detected=rs_detected,
-            estimated_payload=float(rs.get("estimated_payload", 0.0)),
-        ),
-        primary_sets=AnalyzeDetectorResult(
-            detected=primary_detected,
-            estimated_payload=float(primary.get("estimated_payload", 0.0)),
-        ),
-        sequential_ws=SequentialWsResult(**ws.as_api_dict()),
-        hstg_header=HstgHeaderScan(
-            found=hstg_found,
-            bits_per_channel=hstg.get("bits_per_channel"),
-            payload_bytes=hstg.get("payload_bytes"),
-            version=hstg.get("version"),
-        ),
-    )
-
-
-# ---------------------------------------------------------------------------
-# Dedicated video endpoints
-# ---------------------------------------------------------------------------
-
-@router.post(
-    "/video/encode",
-    responses={400: {"model": ErrorResponse}},
-    summary="Embed a payload into a video (I-frame DCT-QIM + H.264 CRF re-encode)",
-)
-async def stego_video_encode(
-    cover: UploadFile = File(..., description="Cover video"),
-    payload_type: str = Form("TEXT_MESSAGE", description="TEXT_MESSAGE | TEXT_FILE | IMAGE"),
-    # PRIMARY: the single user-facing preset axis (unified presets).
-    preset: str = Form(
-        "LOSSLESS",
-        description="Unified preset: LOSSLESS | CHAT_STANDARD | CHAT_HD (legacy: light | standard | heavy)",
-    ),
-    # LEGACY: kept for backward compatibility (see _resolve_effective_encode_params)
-    carrier_preset: CarrierPreset = Form(
-        CarrierPreset.CHAT_STANDARD,
-        description="LEGACY: Carrier preset: chat_standard | chat_hd | lossless_high_capacity",
-    ),
-    payload_compression: Optional[PayloadCompression] = Form(
-        None,
-        description="LEGACY: Payload compression: NO_COMPRESSION | DEFLATE (explicit choice wins over the preset default)",
-    ),
-    password: str = Form("", description="Optional encryption password"),
-    compress: bool = Form(False, description="LEGACY: Apply DEFLATE (legacy; use payload_compression)"),
-    compression_preset: CompressionPreset = Form(
-        CompressionPreset.NO_COMPRESSION,
-        description="LEGACY: Channel compression preset (NO_COMPRESSION | CHAT_STANDARD | CHAT_HD)",
-    ),
-    message: str = Form("", description="Payload text (TEXT_MESSAGE)"),
-    payload_file: Optional[UploadFile] = File(None, description="Payload file (TEXT_FILE)"),
-    payload_image: Optional[UploadFile] = File(None, description="Payload image (IMAGE)"),
-) -> Response:
-    cover_type = _detect_cover_type(cover)
-    if cover_type != CoverType.VIDEO:
-        raise StegoError(StegoErrorCode.PAYLOAD_COMBO_INVALID, "/video/encode expects a video cover.")
-    validated = _validate_combo(cover_type, payload_type)
-
-    data = await cover.read()
-    _validate_upload(data, is_video=True)
-
-    # ---- Resolve the single preset axis (unified, with legacy fallbacks) ---
-    params = _resolve_effective_encode_params(
-        cover_type=cover_type,
-        carrier_format=(os.path.splitext(cover.filename or "")[1] or "").lstrip("."),
-        payload_type=validated,
-        preset_token=preset,
-        carrier_preset=carrier_preset,
-        payload_compression=payload_compression,
-        compress=compress,
-    )
-    payload_comp = _apply_payload_compression(params, payload_compression, compress)
-
-    payload_bytes, container_type, fname, mime = await _assemble_payload(
-        validated, message, payload_file, payload_image
-    )
-    container = build_container(
-        payload_bytes,
-        container_type,
-        compression_preset=params.container_tier_id,
-        password=password or None,
-        original_filename=fname,
-        mime_type=mime,
-        compress=(payload_comp == "DEFLATE"), use_ecc=True,
-    )
-    stego_bytes, stats, psnr_db = _encode_video(
-        data, cover.filename or "", container, params.crf, password
-    )
-    return Response(
-        content=stego_bytes,
-        media_type="video/mp4",
-        headers=_stego_headers(stats, crf=params.crf, psnr_db=psnr_db,
-                               ber_val=_bit_error_rate(stats),
-                               container_bytes=len(container),
-                               preset_id=params.preset_id.value if params.preset_id else None),
-    )
-
-
-@router.post(
-    "/video/decode",
-    response_model=DecodeResponse,
-    responses={400: {"model": ErrorResponse}},
-    summary="Extract the payload hidden in a stego video",
-)
-async def stego_video_decode(
-    stego: UploadFile = File(..., description="Stego video"),
-    password: str = Form("", description="Password used at encode time"),
-) -> DecodeResponse:
-    data = await stego.read()
-    if not data:
-        raise StegoError(StegoErrorCode.UPLOAD_EMPTY, "Empty stego upload.")
-    if len(data) > MAX_UPLOAD_BYTES:
-        raise StegoError(StegoErrorCode.UPLOAD_TOO_LARGE, "Stego file too large.")
-
-    cover_type = _detect_cover_type(stego)
-    if cover_type != CoverType.VIDEO:
-        raise StegoError(StegoErrorCode.PAYLOAD_COMBO_INVALID, "/video/decode expects a video stego file.")
-
-    suffix = os.path.splitext(stego.filename or "")[1] or ".mp4"
-    tmp_stego = None
-    try:
-        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-            tmp.write(data)
-            tmp_stego = tmp.name
-        blob = extract_video(tmp_stego, password or None)
-    except (VideoEmbedError, VideoProbeError) as exc:
-        raise StegoError(StegoErrorCode.VIDEO_PROBE_FAILED, f"Could not read video: {exc}")
-    except Exception as exc:  # noqa: BLE001 - never leak a 500 from video decode
-        raise StegoError(StegoErrorCode.DECODE_RECOVERY_FAILED, f"Could not read video: {exc}")
-    finally:
-        if tmp_stego and os.path.exists(tmp_stego):
-            os.unlink(tmp_stego)
-
-    if not blob:
-        raise StegoError(
-            StegoErrorCode.DECODE_NO_PAYLOAD,
-            "No embeddable payload found in this video (no valid DCT-QIM frame).",
-        )
-    try:
-        header, payload = parse_container(blob, password=password or None)
-    except ValueError as exc:
-        raise StegoError(
-            StegoErrorCode.DECODE_RECOVERY_FAILED,
-            f"Could not recover the payload: {exc}",
-        )
-    return _decode_response(header, payload)
+    if cover is not None:
+        data = await cover.read()
+        _validate_upload(data)
+        try:
+            payload = analyze_bytes(
+                data,
+                filename=cover.filename or "",
+                content_type=cover.content_type or "",
+            )
+        except AnalysisError as exc:
+            raise StegoError(StegoErrorCode.PAYLOAD_COMBO_INVALID, str(exc))
+    else:
+        try:
+            payload = analyze_bytes(text=text)
+        except AnalysisError as exc:
+            raise StegoError(StegoErrorCode.PAYLOAD_COMBO_INVALID, str(exc))
+    return AnalyzeResponse(**payload)

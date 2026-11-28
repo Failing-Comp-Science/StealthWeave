@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight, Check, Download, FileImage, FileText,
-  LockKeyhole, MessageSquareLock, Plus, ShieldCheck, TriangleAlert, X,
+  LockKeyhole, MessageSquareLock, Plus, RotateCw, ShieldCheck, TriangleAlert, X,
 } from "lucide-react";
 import { FileDropZone, type DropFile } from "@/components/instrument/file-drop-zone";
 import { PasswordInput } from "@/components/instrument/password-input";
@@ -9,12 +9,14 @@ import { ToolHeader, EmptyResult, TechnicalDetails } from "@/components/instrume
 import { Progress } from "@/components/ui/progress";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/hooks/use-toast";
-import { formatBytes, formatDuration } from "@/lib/format";
+import { formatBytes } from "@/lib/format";
 import { DEFAULT_UNIFIED_PRESET, getEngineModeLabel, getUnifiedPresetLabel, getPayloadTypeLabel, remainingCapacityBytes, UNIFIED_PRESETS, unifiedPresetToTierId } from "@/lib/encode-decode-mock";
 import type { CompressionPreset, EmbedProgress, EmbedResult, PayloadType, UnifiedPresetId } from "@/lib/encode-decode-mock";
-import { analyzeCover, CapacityError, CapacityTimeoutError, payloadTypesFor } from "@/lib/capacity-api";
+import { analyzeCover, CapacityError, payloadTypesFor } from "@/lib/capacity-api";
 import { runEmbed, StegoApiError, type EncodeResult as StegoEncodeResult } from "@/lib/stego-api";
+import { formatStegoError } from "@/lib/error-messages";
 
 const MAX_MESSAGE = 4000;
 
@@ -34,7 +36,6 @@ export default function EncodePage() {
   const [cover, setCover] = useState<DropFile | null>(null);
   const [analysis, setAnalysis] = useState<{ presets: CompressionPreset[]; payloadTypes: PayloadType[] } | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
-  const [capacityTimedOut, setCapacityTimedOut] = useState(false);
   const [payloadType, setPayloadType] = useState<PayloadType | null>(null);
   const [message, setMessage] = useState("");
   const [payloadFile, setPayloadFile] = useState<DropFile | null>(null);
@@ -43,6 +44,9 @@ export default function EncodePage() {
   const [progress, setProgress] = useState<EmbedProgress | null>(null);
   const [result, setResult] = useState<StegoEncodeResult | null>(null);
   const [error, setError] = useState("");
+  const [errorTitle, setErrorTitle] = useState("");
+  const [errorHint, setErrorHint] = useState("");
+  const [canRetry, setCanRetry] = useState(false);
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const analyzeId = useRef(0);
   const analyzeAbort = useRef<AbortController | null>(null);
@@ -61,7 +65,7 @@ export default function EncodePage() {
     };
   }, []);
 
-  // --- Cover selection → capacity (raster images client-side, video cached API) ---
+  // --- Cover selection → capacity (raster images client-side) ---
   const selectCover = (file: DropFile) => {
     // A new cover invalidates any in-flight encode + capacity probe and all
     // prior results.
@@ -70,7 +74,6 @@ export default function EncodePage() {
     encodeId.current += 1;
     setCover((prev) => { if (prev) URL.revokeObjectURL(prev.url); return file; });
     setAnalysis(null);
-    setCapacityTimedOut(false);
     // Payload options are derived client-side from the cover modality (Phase 1):
     // step 02 renders immediately instead of waiting on the capacity endpoint.
     const options = payloadTypesFor(file.kind);
@@ -80,6 +83,9 @@ export default function EncodePage() {
     setPhase("idle");
     setProgress(null);
     setError("");
+    setErrorTitle("");
+    setErrorHint("");
+    setCanRetry(false);
     setErrorCode(null);
     setAnalyzing(true);
     const id = ++analyzeId.current;
@@ -89,34 +95,28 @@ export default function EncodePage() {
       .then((res) => {
         if (analyzeId.current !== id) return;
         setAnalysis({ presets: res.presets, payloadTypes: res.payloadTypes });
-        setCapacityTimedOut(false);
         setAnalyzing(false);
       })
       .catch((err) => {
         if (analyzeId.current !== id) return;
         setAnalyzing(false);
-        if (err instanceof CapacityTimeoutError) {
-          // Video probe timed out: keep Encode enabled; the server re-verifies
-          // fit at encode time.
-          setCapacityTimedOut(true);
-          setAnalysis({ presets: [], payloadTypes: options });
-          toast({
-            variant: "default",
-            title: "Capacity check timed out",
-            description: "You can still try to encode — the server re-verifies fit.",
-          });
-          return;
-        }
-        const message = err instanceof CapacityError ? err.message : "Could not analyze this cover file.";
-        setError(message);
-        toast({ variant: "destructive", title: "Capacity check failed", description: message });
+        const formatted = formatStegoError(err instanceof CapacityError ? err : err);
+        setError(formatted.message);
+        setErrorTitle(formatted.title);
+        setErrorHint(formatted.actionableHint || "");
+        setCanRetry(formatted.isRetryable);
+        toast({ variant: "destructive", title: formatted.title, description: formatted.message });
       });
   };
 
   const rejectFile = (reason: string) => {
+    const formatted = formatStegoError(new Error(reason));
     setError(reason);
+    setErrorTitle(formatted.title);
+    setErrorHint(formatted.actionableHint || "");
+    setCanRetry(false);
     setErrorCode("FILE_REJECTED");
-    toast({ variant: "destructive", title: "Unsupported file", description: reason });
+    toast({ variant: "destructive", title: formatted.title, description: reason });
   };
 
   const clearCover = () => {
@@ -125,9 +125,9 @@ export default function EncodePage() {
     encodeId.current += 1;
     if (cover) URL.revokeObjectURL(cover.url);
     if (payloadFile) URL.revokeObjectURL(payloadFile.url);
-    setCover(null); setAnalysis(null); setCapacityTimedOut(false); setAnalyzing(false); setPayloadType(null);
+    setCover(null); setAnalysis(null); setAnalyzing(false); setPayloadType(null);
     setPayloadFile(null); setResult(null); setPhase("idle"); setProgress(null);
-    setError(""); setErrorCode(null);
+    setError(""); setErrorTitle(""); setErrorHint(""); setCanRetry(false); setErrorCode(null);
   };
 
   const changePayloadType = (next: PayloadType) => {
@@ -136,13 +136,13 @@ export default function EncodePage() {
     setPayloadFile((prev) => { if (prev) URL.revokeObjectURL(prev.url); return null; });
     setResult(null);
     setPhase("idle");
-    setError("");
+    setError(""); setErrorTitle(""); setErrorHint(""); setCanRetry(false);
     setErrorCode(null);
   };
 
   const selectPayloadFile = (file: DropFile) => {
     setPayloadFile((prev) => { if (prev) URL.revokeObjectURL(prev.url); return file; });
-    setResult(null); setPhase("idle"); setError(""); setErrorCode(null);
+    setResult(null); setPhase("idle"); setError(""); setErrorTitle(""); setErrorHint(""); setCanRetry(false); setErrorCode(null);
   };
   const clearPayloadFile = () => { if (payloadFile) URL.revokeObjectURL(payloadFile.url); setPayloadFile(null); };
 
@@ -158,8 +158,8 @@ export default function EncodePage() {
       selectPayloadFile({ file, url, kind: "text", format: "text" });
       toast({ title: "Educational warning loaded", description: "Decode this stego image to extract and open the warning page. Clicking the PNG itself will not launch a URL." });
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Could not load the educational warning.";
-      toast({ variant: "destructive", title: "Warning page unavailable", description: message });
+      const formatted = formatStegoError(err);
+      toast({ variant: "destructive", title: formatted.title, description: formatted.message });
     }
   };
 
@@ -179,18 +179,17 @@ export default function EncodePage() {
   const exceeds = hasPayload && !!selectedPreset && payloadSize > maxBytes;
 
   const running = phase === "uploading" || phase === "calculating" || phase === "embedding";
-  // A timed-out video probe keeps Encode enabled — the server re-verifies fit.
-  const canEncode = !!cover && !analyzing && !!payloadType && hasPayload && !running && phase !== "done" && (capacityTimedOut || (!!tierId && !exceeds));
+  const canEncode = !!cover && !analyzing && !!payloadType && hasPayload && !running && phase !== "done" && !!tierId && !exceeds;
 
   const runEncode = async () => {
     if (!cover || !payloadType || !hasPayload) return;
-    if (!capacityTimedOut && (!tierId || exceeds)) return;
+    if (!tierId || exceeds) return;
     // Supersede any in-flight encode; a stale response cannot overwrite state.
     encodeAbort.current?.abort();
     const controller = new AbortController();
     encodeAbort.current = controller;
     const reqId = ++encodeId.current;
-    setPhase("uploading"); setProgress(null); setResult(null); setError(""); setErrorCode(null);
+    setPhase("uploading"); setProgress(null); setResult(null); setError(""); setErrorTitle(""); setErrorHint(""); setCanRetry(false); setErrorCode(null);
     try {
       const res = await runEmbed(
         {
@@ -215,10 +214,13 @@ export default function EncodePage() {
       setResult(null);
       setProgress(null);
       setPhase("error");
-      const message = err instanceof StegoApiError ? err.message : err instanceof Error ? err.message : "Embedding failed";
-      setError(message);
+      const formatted = formatStegoError(err);
+      setError(formatted.message);
+      setErrorTitle(formatted.title);
+      setErrorHint(formatted.actionableHint || "");
+      setCanRetry(formatted.isRetryable);
       setErrorCode(err instanceof StegoApiError ? err.code ?? null : null);
-      toast({ variant: "destructive", title: "Embed failed", description: message });
+      toast({ variant: "destructive", title: formatted.title, description: formatted.message });
     } finally {
       if (encodeAbort.current === controller) encodeAbort.current = null;
     }
@@ -251,20 +253,20 @@ export default function EncodePage() {
       <ToolHeader
         mode="encode"
         title={<>Hide a <i>payload.</i></>}
-        subline="Weave a secret message, file, or image into an ordinary image or video."
+        subline="Weave a secret message, file, or image into an ordinary image."
       />
       <div className="tool-layout">
         <div className="tool-form">
-          {/* 01 — Cover file (image OR video, auto-detected) */}
+          {/* 01 — Cover file */}
           <FileDropZone
             selected={cover}
             onSelect={selectCover}
             onClear={clearCover}
             onReject={rejectFile}
             headline="Choose a cover file"
-        subline="An ordinary image or video. JPEG/WebP/GIF covers are decoded to pixels, embedded with lossless LSB, and downloaded as PNG."
-            cta="Drop an image or video here"
-            kinds={["image", "video"]}
+        subline="An ordinary image. JPEG/WebP/GIF covers are decoded to pixels, embedded with lossless LSB, and downloaded as PNG."
+            cta="Drop an image here"
+            kinds={["image"]}
             testIdPrefix="cover"
             stepNumber="01"
             inputTestId="input-cover-encode"
@@ -274,7 +276,7 @@ export default function EncodePage() {
           {/* 02 — Payload type (options derived client-side from cover kind) */}
           {cover && (
             <div className="step-block">
-              <div className="step-heading"><span className="step-number">02</span><div><h2>Choose the payload</h2><p>{cover.kind === "video" ? "Video covers can hide text, files, or an image." : "Image covers can hide a text message, a text file (including HTML), or another image."}</p></div></div>
+              <div className="step-heading"><span className="step-number">02</span><div><h2>Choose the payload</h2><p>Image covers can hide a text message, a text file (including HTML), or another image.</p></div></div>
               {!payloadType ? (
                 <p className="capacity-empty" data-testid="payload-analyzing">Reading carrier metadata…</p>
               ) : (
@@ -334,51 +336,79 @@ export default function EncodePage() {
             </div>
           )}
 
-          {/* 04 — Preset (single: LOSSLESS) */}
-          {cover && analysis && payloadType && (
+          {/* 04 — Preset & Capacity (with Skeleton loading) */}
+          {cover && payloadType && (
             <div className="step-block">
-              <div className="step-heading"><span className="step-number">04</span><div><h2>Preset</h2><p>Lossless — maximum capacity with byte-exact extraction for local, LAN and direct file copies.</p></div></div>
-              <div className="option-card selected" data-testid="preset-LOSSLESS">
-                <div className="option-body">
-                  <span className="option-title">{getUnifiedPresetLabel(DEFAULT_UNIFIED_PRESET)}<b className="option-cap">MAX CAPACITY</b>{analyzing ? <span className="option-cap" data-testid={`preset-cap-${DEFAULT_UNIFIED_PRESET}`}>Checking…</span> : <b className={exceeds ? "option-cap over" : "option-cap"} data-testid={`preset-cap-${DEFAULT_UNIFIED_PRESET}`}>{formatBytes(maxBytes)}</b>}</span>
-                  <span className="option-sub">{UNIFIED_PRESETS[0].description}</span>
-                  {UNIFIED_PRESETS[0].warnings.map((w) => (
-                    <span key={w} className="option-surv"><ShieldCheck size={11} /> {w}</span>
-                  ))}
-                  {selectedPreset && (
-                    <span className="option-ber">EST. BER AFTER COMPRESSION · {(selectedPreset.expectedBer * 100).toFixed(2)}%</span>
-                  )}
+              <div className="step-heading">
+                <span className="step-number">04</span>
+                <div>
+                  <h2>Preset & Capacity</h2>
+                  <p>Lossless — maximum capacity with byte-exact extraction for local, LAN and direct file copies.</p>
                 </div>
               </div>
 
-              {/* 05 — Live capacity comparison → warning Alert, disables Encode */}
-              {capacityTimedOut ? (
-                <Alert className="tool-alert" data-testid="capacity-timeout">
-                  <TriangleAlert size={15} />
-                  <AlertTitle>Capacity check timed out</AlertTitle>
-                  <AlertDescription>The clip took too long to probe. You can still try to encode — the server re-verifies that the payload fits.</AlertDescription>
-                </Alert>
-              ) : hasPayload && selectedPreset && (
-                exceeds ? (
-                  <Alert variant="destructive" className="tool-alert" data-testid="capacity-warning">
-                    <TriangleAlert size={15} />
-                    <AlertTitle>Payload exceeds capacity</AlertTitle>
-                    <AlertDescription>
-                      {getPayloadTypeLabel(payloadType)} is {formatBytes(payloadSize)}, but the {selectedPreset.name} preset only fits {formatBytes(maxBytes)}. Pick a smaller payload.
-                    </AlertDescription>
-                  </Alert>
-                ) : (
-                  <Alert className="tool-alert" data-testid="capacity-ok">
-                    <Check size={15} />
-                    <AlertTitle>Payload fits</AlertTitle>
-                    <AlertDescription>{formatBytes(payloadSize)} of {formatBytes(maxBytes)} used on the {selectedPreset.name} preset.</AlertDescription>
-                  </Alert>
-                )
+              {analyzing && !analysis ? (
+                <div className="capacity-skeleton-card" aria-busy="true" aria-label="Calculating carrier capacity">
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+                    <Skeleton className="h-5 w-40" />
+                    <Skeleton className="h-4 w-24" />
+                  </div>
+                  <Skeleton className="h-3 w-5/6 mb-2" />
+                  <Skeleton className="h-3 w-3/4 mb-4" />
+                  <div style={{ display: "flex", gap: 10 }}>
+                    <Skeleton className="h-4 w-32" />
+                    <Skeleton className="h-4 w-44" />
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="option-card selected" data-testid="preset-LOSSLESS">
+                    <div className="option-body">
+                      <span className="option-title">
+                        {getUnifiedPresetLabel(DEFAULT_UNIFIED_PRESET)}
+                        <b className="option-cap">MAX CAPACITY</b>
+                        {analyzing ? (
+                          <span className="option-cap" data-testid={`preset-cap-${DEFAULT_UNIFIED_PRESET}`}>Checking…</span>
+                        ) : (
+                          <b className={exceeds ? "option-cap over" : "option-cap"} data-testid={`preset-cap-${DEFAULT_UNIFIED_PRESET}`}>
+                            {formatBytes(maxBytes)}
+                          </b>
+                        )}
+                      </span>
+                      <span className="option-sub">{UNIFIED_PRESETS[0].description}</span>
+                      {UNIFIED_PRESETS[0].warnings.map((w) => (
+                        <span key={w} className="option-surv"><ShieldCheck size={11} /> {w}</span>
+                      ))}
+                      {selectedPreset && (
+                        <span className="option-ber">EST. BER AFTER COMPRESSION · {(selectedPreset.expectedBer * 100).toFixed(2)}%</span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Live capacity comparison */}
+                  {hasPayload && selectedPreset && (
+                    exceeds ? (
+                      <Alert variant="destructive" className="tool-alert" data-testid="capacity-warning">
+                        <TriangleAlert size={15} />
+                        <AlertTitle>Payload exceeds carrier capacity</AlertTitle>
+                        <AlertDescription>
+                          {getPayloadTypeLabel(payloadType)} is {formatBytes(payloadSize)}, but the {selectedPreset.name} preset only fits {formatBytes(maxBytes)} (exceeds capacity by {formatBytes(payloadSize - maxBytes)}). Choose a higher-resolution cover image or reduce payload size.
+                        </AlertDescription>
+                      </Alert>
+                    ) : (
+                      <Alert className="tool-alert" data-testid="capacity-ok">
+                        <Check size={15} />
+                        <AlertTitle>Payload fits</AlertTitle>
+                        <AlertDescription>{formatBytes(payloadSize)} of {formatBytes(maxBytes)} used on the {selectedPreset.name} preset.</AlertDescription>
+                      </Alert>
+                    )
+                  )}
+                </>
               )}
             </div>
           )}
 
-          {/* 07 — Password */}
+          {/* 05 — Password */}
           {cover && (
             <div className="step-block">
               <div className="step-heading"><span className="step-number">05</span><div><h2>Encryption password</h2><p>Optional AES-256-GCM key layer for the payload.</p></div></div>
@@ -386,23 +416,64 @@ export default function EncodePage() {
             </div>
           )}
 
-          {error && <p className="form-error" role="alert" data-testid="error-encode"><X size={13} /> {error}{errorCode && errorCode !== "FILE_REJECTED" ? ` (${errorCode})` : ""}</p>}
+          {error && (
+            <Alert variant="destructive" className="tool-alert" role="alert" data-testid="error-encode">
+              <TriangleAlert size={15} />
+              <AlertTitle>{errorTitle || "Encode failed"}</AlertTitle>
+              <AlertDescription>
+                <p>{error}{errorCode && errorCode !== "FILE_REJECTED" ? ` (${errorCode})` : ""}</p>
+                {errorHint && <p className="form-hint" style={{ marginTop: 6, fontSize: "11px", opacity: 0.9 }}>Tip: {errorHint}</p>}
+              </AlertDescription>
+            </Alert>
+          )}
 
-          {/* 07 — Action + determinate progress */}
+          {/* Action + determinate progress + retry button */}
           {!running && phase !== "done" && (
             <div className="action-row">
-              <button className="button button-primary action-button" disabled={!canEncode} onClick={runEncode} data-testid="button-encode">
-                <LockKeyhole size={16} /> Encode payload into carrier <ArrowRight size={15} />
+              <button
+                className="button button-primary action-button"
+                disabled={!canEncode || running || analyzing}
+                onClick={runEncode}
+                aria-label="Encode payload into carrier"
+                aria-busy={running}
+                data-testid="button-encode"
+              >
+                {running ? (
+                  <><span className="button-loader" /> Embedding into carrier…</>
+                ) : (
+                  <><LockKeyhole size={16} /> Encode payload into carrier <ArrowRight size={15} /></>
+                )}
               </button>
+
               {(phase === "error" || error) && (cover || error) && (
-                <button className="button button-ghost reset-button" onClick={reset} data-testid="button-reset-encode">
-                  <X size={15} /> Start over
-                </button>
+                <div style={{ display: "flex", gap: 10, width: "100%", marginTop: 6 }}>
+                  {canRetry && (
+                    <button
+                      className="button button-secondary"
+                      style={{ flex: 1 }}
+                      disabled={!cover || !payloadType || !hasPayload || exceeds || running}
+                      onClick={runEncode}
+                      aria-label="Retry encoding"
+                      data-testid="button-retry-encode"
+                    >
+                      <RotateCw size={14} /> Retry encoding
+                    </button>
+                  )}
+                  <button
+                    className="button button-ghost reset-button"
+                    style={{ flex: 1, marginTop: 0 }}
+                    onClick={reset}
+                    aria-label="Start over"
+                    data-testid="button-reset-encode"
+                  >
+                    <X size={15} /> Start over
+                  </button>
+                </div>
               )}
             </div>
           )}
           {phase === "done" && (
-            <button className="button button-ghost reset-button" onClick={reset} data-testid="button-another-encode"><Plus size={15} /> Encode another file</button>
+            <button className="button button-ghost reset-button" onClick={reset} aria-label="Encode another file" data-testid="button-another-encode"><Plus size={15} /> Encode another file</button>
           )}
           {running && progress && (
             <div className="progress-panel" data-testid="encode-progress">
@@ -470,15 +541,13 @@ function EncodeResult({
       )}
       {cover.kind !== "text" && (
         <div className="result-image-wrap">
-          {cover.kind === "video"
-            ? <video className="result-image" src={cover.url} muted playsInline preload="metadata" />
-            : <img className="result-image" src={cover.url} alt="Stego carrier preview" />}
+          <img className="result-image" src={cover.url} alt="Stego carrier preview" />
           <button className="result-image-download" onClick={onDownload} aria-label="Download stego file" title="Download stego file" data-testid="button-download-stego-overlay"><Download size={15} /></button>
         </div>
       )}
       <div className="result-stats">
         <span><small>CARRIER</small>{result.fileName}</span>
-        <span><small>COVER</small>{cover.kind === "video" ? `VIDEO · ${cover.durationSec ? formatDuration(cover.durationSec) : "—"}` : "IMAGE / PNG"}</span>
+        <span><small>COVER</small>IMAGE / PNG</span>
         <span><small>PAYLOAD</small>{payloadType ? `${getPayloadTypeLabel(payloadType)} · ${formatBytes(payloadSize)}` : "—"}</span>
         <span><small>STATUS</small><b>READY TO TAKE</b></span>
       </div>
@@ -498,7 +567,7 @@ function EncodeResult({
           { label: "ENCRYPTION", value: result.encrypted ? "AES-256-GCM" : "NONE" },
           { label: "FRAMING", value: "HSTG / V2 / SHA-256 + RS ECC" },
         ]}
-        note="MODE is the lossless client-side spatial engine (image_lsb): PNG/BMP/JPEG/WebP/GIF covers are rasterized, LSB-embedded, and saved as PNG in the browser. Video still uses the transform-domain server engine (video_dct_qim). REMAINING is unused payload capacity after this embed. DEFLATE is applied inside the container only when it actually shrinks the payload; Decode reads that from the container flag."
+        note="MODE is the lossless client-side spatial engine (image_lsb): PNG/BMP/JPEG/WebP/GIF covers are rasterized, LSB-embedded, and saved as PNG in the browser. REMAINING is unused payload capacity after this embed. DEFLATE is applied inside the container only when it actually shrinks the payload; Decode reads that from the container flag."
       />
     </div>
   );

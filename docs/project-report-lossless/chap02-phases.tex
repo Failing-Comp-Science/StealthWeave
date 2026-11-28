@@ -1,0 +1,90 @@
+\section{Operating phases}
+\label{sec:phases}
+
+Hiding a message is a single pipeline. The cover and the payload go in. Each stage consumes the output of the stage before it, and extraction runs the same stages in reverse. Analysis is a short side path: it inspects the file and stops, without asking for the password and without returning the hidden bytes. Figure~\ref{fig:phases} is that pipeline for an image.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[
+  node distance=0.55cm,
+  box/.style={draw, rounded corners=2pt, align=center, font=\small,
+              inner sep=5pt, text width=3.15cm},
+  arr/.style={-{Stealth[length=2mm]}, thick}
+]
+\node[box] (cover) {Cover, payload,\\password, preset};
+\node[box, right=of cover] (fit) {Capacity check\\and preset resolve};
+\node[box, right=of fit] (box) {HSTG v2\\container};
+\node[box, below=of box] (aes) {AES-256-GCM\\and v1 header};
+\node[box, left=of aes] (lsb) {Spatial LSB\\PNG out};
+\node[box, left=of lsb] (metric) {PSNR, SSIM,\\BER when measured};
+\node[box, below=of lsb] (read) {Read LSBs,\\check CRC-32};
+\node[box, right=of read] (open) {Decrypt, RS decode,\\check SHA-256};
+\draw[arr] (cover) -- (fit);
+\draw[arr] (fit) -- (box);
+\draw[arr] (box) -- (aes);
+\draw[arr] (aes) -- (lsb);
+\draw[arr] (lsb) -- (metric);
+\draw[arr] (lsb) -- (read);
+\draw[arr] (read) -- (open);
+\end{tikzpicture}
+\caption{The image pipeline. The upper row builds and writes the container. The lower row reads it back.}
+\label{fig:phases}
+\end{figure}
+
+\subsection{Phase 1: intake and classification}
+
+The user drops a file. The browser records its name, its media type, and, when it can, its pixel size. The server, if it is asked, sniffs the same bytes. A JPEG is recognised by the start marker \texttt{FF D8 FF}. A PNG is recognised by its eight-byte signature. BMP, GIF, and WebP have their own signatures. Encode accepts an image. A file that is not an image is turned away.
+
+The payload is one of three kinds, stored as a single byte in the container: 0 for a typed text message, 1 for a text file, and 2 for an image used as the secret rather than as the cover. A text message has no file name. A file keeps its name and its MIME type as UTF-8 fields, each length stored in a 16-bit integer, so neither field can exceed 65{,}535 bytes. That limit is about the label, not about the secret itself. The secret's length is a 32-bit count.
+
+An upload larger than 256\,MiB is refused before any image is decoded. The later bit loops still have to run in memory, so the ceiling is only a first bound.
+
+\subsection{Phase 2: capacity and the preset}
+
+Before embedding, the system asks whether the cover can hold the container it is about to build. For the spatial engine the budget is simple. An image of height $H$ and width $W$ has $3HW$ channel samples. At $b$ bits per channel the raw budget, in bytes, is
+\begin{equation}
+\label{eq:spatial}
+\left\lfloor \frac{3HWb}{8} \right\rfloor
+\end{equation}
+minus the 14-byte outer header that will sit in front of the ciphertext. The API compares the finished container with that budget and returns a structured error if the container is larger. The browser does the same comparison locally, so a file that cannot fit is not uploaded for an embed that is going to fail.
+
+A $1024 \times 1024$ RGB image at one bit per channel holds $3 \times 1024^{2} / 8 = 393{,}216$ bytes of raw channel space. A short message uses a few hundred of those bytes. The rest of the image is left untouched. Capacity is therefore rarely the limit for a sentence. It becomes the limit when the secret is itself an image.
+
+The picture path has one setting, and it is lossless. The pipeline writes one bit per colour channel and saves a PNG. The container records that choice, so extraction does not have to be told again. A direct copy of the PNG is the transfer this path is built for.
+
+\subsection{Phase 3: building the container}
+
+The original payload bytes are hashed with SHA-256. That digest is 32 bytes and it is stored in the header. It is a checksum of the secret as the user supplied it, before the error-correcting code and before encryption.
+
+Reed--Solomon RS(255,\,223) is then applied to the body. Each block of up to 223 bytes gains 32 parity bytes and can survive 16 byte errors. A flag records that this code is present. The header is packed in front of the coded body. If a password was supplied, the entire header-plus-body is encrypted, and the encrypted flag is set. The magic bytes are then hidden until decryption. Section~\ref{sec:crypto} gives the field layout and the cipher parameters. The embedder measures the finished container against the picture, so the fit check uses the real size.
+
+\subsection{Phase 4: the outer frame and the write}
+
+The writing stage adds one short frame in front of the container and then places the bits. The frame is 14 bytes: the marker \texttt{HSTG}, a version number, a flag, the length of what follows, and a CRC-32 of the container. The frame stays readable without the password, because the reader needs the length before it knows where to stop. The container behind that frame is sealed again with AES-256-GCM under the same password, so a damaged image fails the seal instead of returning a guessed message.
+
+At one bit per colour sample, the bits walk the picture in ordinary reading order: red, then green, then blue, then the next pixel. Samples past the end of the message are left as they were. The finished array is saved as a PNG. A password-seeded scramble of that order exists for experiments. The pipeline used by the application writes in reading order, which is also what lets the analysis stage look for the \texttt{HSTG} marker at the start of the file.
+
+\subsection{Phase 5: what is reported after a write}
+
+When the server still has both the cover and the result, it can return the peak signal-to-noise ratio, the structural similarity, and the bit error rate alongside the image. The browser path writes the PNG locally, so it reports a bit error rate of zero and leaves the picture-quality figures for a later comparison. Section~\ref{sec:eval} gives the one-bit formula for a message long enough to touch every sample. A short message changes only the start of the picture, so the whole-image figure is higher.
+
+\subsection{Phase 6: extraction}
+
+Extraction reverses the stack.
+
+\begin{enumerate}
+\item The file is decoded to RGB and read as a spatial carrier.
+\item For a spatial file, the embedder tries one, then two, then three bits per channel. At each depth it reads 14 bytes, checks the magic, reads the declared number of following bytes, decrypts, and checks the CRC-32. The first depth that passes is the container.
+\item The container is opened. A password decrypts it. The Reed--Solomon code is inverted. The recovered length must match the header, and SHA-256 of the recovered bytes must match the stored digest.
+\item The response carries the payload, its type, the file name, and the MIME type. A file payload is also returned as Base64 so a browser can save it.
+\end{enumerate}
+
+A wrong password fails at AES-GCM. The tag does not match, and the implementation raises a decryption error. It does not return a best-effort plaintext. A truncated read fails the magic or the length. A container that decrypts but was damaged inside the code's budget can still fail the SHA-256 check, which is the last gate before the bytes are returned to the user.
+
+\subsection{Phase 7: analysis}
+
+Analyze never asks for the password and never returns the hidden bytes. The service runs the spatial suite on the picture and a count of four invisible characters on text. Section~\ref{sec:detect} gives the voting rule. A mode that did not run is listed as not tested.
+
+\subsection{Where a phase can stop}
+
+A phase stops with a typed error rather than a partial image. The cover and payload must be an allowed pair, the image must decode, and the container must fit. Extract must pass the CRC, the GCM tag, the Reed--Solomon decode, the length, and the SHA-256. Any miss returns an error and no secret.

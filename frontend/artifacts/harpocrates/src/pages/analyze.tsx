@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, Plus, Search, TriangleAlert } from "lucide-react";
+import { ArrowRight, Plus, RotateCw, Search, TriangleAlert } from "lucide-react";
 import { CartesianGrid, Line, LineChart, ReferenceLine, XAxis, YAxis } from "recharts";
 import { FileDropZone, type DropFile } from "@/components/instrument/file-drop-zone";
 import { ToolHeader, EmptyResult, TechnicalDetails } from "@/components/instrument/tool-chrome";
@@ -10,9 +10,12 @@ import {
   runAnalyze,
   type AnalyzeResponse,
   type AnalyzeVerdict,
+  type NotTestedMode,
   type SequentialWsResult,
+  type SuiteReport,
 } from "@/lib/analyze-api";
 import { StegoApiError } from "@/lib/stego-api";
+import { formatStegoError, type FormattedError } from "@/lib/error-messages";
 
 function formatScore(value: number | null | undefined, digits = 3): string {
   return typeof value === "number" && Number.isFinite(value) ? value.toFixed(digits) : "—";
@@ -23,7 +26,23 @@ function formatInt(value: number | null | undefined): string {
 }
 
 function verdictLabel(verdict: AnalyzeVerdict): string {
-  return verdict === "lsb_suspected" ? "LSB SUSPECTED" : "LIKELY CLEAN";
+  if (verdict === "lsb_suspected") return "LSB SUSPECTED";
+  if (verdict === "stego_suspected") return "STEGO SUSPECTED";
+  if (verdict === "inconclusive") return "INCONCLUSIVE";
+  return "LIKELY CLEAN";
+}
+
+function modeLabel(mode: string): string {
+  switch (mode) {
+    case "spatial_lsb": return "SPATIAL LSB";
+    case "jpeg_dct_qim": return "JPEG DCT-QIM";
+    case "link_zero_width": return "ZERO-WIDTH";
+    default: return mode.replaceAll("_", " ").toUpperCase();
+  }
+}
+
+function isSuspected(verdict: AnalyzeVerdict): boolean {
+  return verdict === "lsb_suspected" || verdict === "stego_suspected";
 }
 
 function wsDecisionLabel(decision: SequentialWsResult["decision"]): string {
@@ -38,9 +57,10 @@ const wsChartConfig = {
 
 export default function AnalyzePage() {
   const [cover, setCover] = useState<DropFile | null>(null);
+  const [text, setText] = useState("");
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<AnalyzeResponse | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<FormattedError | null>(null);
   const analyzeId = useRef(0);
   const analyzeAbort = useRef<AbortController | null>(null);
   const urlRef = useRef<string | undefined>(undefined);
@@ -54,8 +74,9 @@ export default function AnalyzePage() {
   }, []);
 
   const rejectFile = (reason: string) => {
-    setError(reason);
-    toast({ variant: "destructive", title: "Unsupported file", description: reason });
+    const formatted = formatStegoError(new Error(reason));
+    setError(formatted);
+    toast({ variant: "destructive", title: formatted.title, description: reason });
   };
 
   const selectCover = (file: DropFile) => {
@@ -63,7 +84,7 @@ export default function AnalyzePage() {
     analyzeId.current += 1;
     setCover((prev) => { if (prev) URL.revokeObjectURL(prev.url); return file; });
     setResult(null);
-    setError("");
+    setError(null);
     setRunning(false);
   };
 
@@ -72,38 +93,42 @@ export default function AnalyzePage() {
     analyzeId.current += 1;
     if (cover) URL.revokeObjectURL(cover.url);
     setCover(null);
+    setText("");
     setResult(null);
-    setError("");
+    setError(null);
     setRunning(false);
   };
 
-  const canRun = !!cover && !running;
+  const canRun = (!!cover || text.trim().length > 0) && !running;
 
   const run = async () => {
-    if (!cover) return;
+    if (!cover && !text.trim()) return;
     analyzeAbort.current?.abort();
     const controller = new AbortController();
     analyzeAbort.current = controller;
     const reqId = ++analyzeId.current;
     setRunning(true);
     setResult(null);
-    setError("");
+    setError(null);
     try {
-      const res = await runAnalyze(cover.file, controller.signal);
+      const res = await runAnalyze({ file: cover?.file, text: cover ? null : text }, controller.signal);
       if (analyzeId.current !== reqId) return;
       setResult(res);
+      const named = res.suspected_modes.map((mode) => modeLabel(mode.mode)).join(", ");
       toast({
         title: verdictLabel(res.verdict),
-        description: res.verdict === "lsb_suspected"
-          ? "This app’s HSTG LSB wrapper was found, sequential WS flagged a prefix, or SPA and RS both estimated a high rate on a lossless image. This is not proof of a specific hidden file."
-          : "The combined verdict is clean. Individual scores can still look noisy on JPEG or texture — that is not a detection.",
+        description: isSuspected(res.verdict)
+          ? `${named || "A tested mode"} was flagged. This is not proof of a specific hidden file.`
+          : res.verdict === "inconclusive"
+            ? "A suite ran and could not call the file. That is not clearance."
+            : "No tested mode flagged. Modes listed as not tested were not checked.",
       });
     } catch (err) {
       if (err instanceof StegoApiError && err.code === "ABORTED") return;
       if (analyzeId.current !== reqId) return;
-      const message = err instanceof Error ? err.message : "Analyze failed.";
-      setError(message);
-      toast({ variant: "destructive", title: "Analyze failed", description: message });
+      const formatted = formatStegoError(err);
+      setError(formatted);
+      toast({ variant: "destructive", title: formatted.title, description: formatted.message });
     } finally {
       if (analyzeAbort.current === controller) analyzeAbort.current = null;
       if (analyzeId.current === reqId) setRunning(false);
@@ -116,8 +141,8 @@ export default function AnalyzePage() {
     <main className="tool-page">
       <ToolHeader
         mode="analyze"
-        title={<>Read the <i>pixels.</i></>}
-        subline="Chi-square, sample pairs, RS, primary sets, sequential Weighted Stego, and this app’s HSTG LSB header. A detection is not proof of a specific hidden file."
+        title={<>Read the <i>carrier.</i></>}
+        subline="Each file is checked with the detectors that can see that stego mode. A detection is not proof of a specific hidden file."
       />
       <div className="tool-layout">
         <div className="tool-form">
@@ -126,9 +151,9 @@ export default function AnalyzePage() {
             onSelect={selectCover}
             onClear={clearCover}
             onReject={rejectFile}
-            headline="Choose an image to analyse"
-            subline="PNG, JPEG, or BMP. These tests target this app’s sequential LSB on the decoded RGB pixels."
-            cta="Drop an image here"
+            headline="Choose a file to analyse"
+            subline="An image. The server picks the suite. Paste text below if you want that checked."
+            cta="Drop a file here"
             kinds={["image"]}
             testIdPrefix="analyze"
             stepNumber="01"
@@ -139,43 +164,95 @@ export default function AnalyzePage() {
           {error && (
             <Alert variant="destructive" className="tool-alert" data-testid="error-analyze">
               <TriangleAlert size={15} />
-              <AlertTitle>Analyze failed</AlertTitle>
-              <AlertDescription>{error}</AlertDescription>
+              <AlertTitle>{error.title}</AlertTitle>
+              <AlertDescription>
+                <p>{error.message}</p>
+                {error.actionableHint && (
+                  <p className="form-hint" style={{ marginTop: 6, fontSize: "11px", opacity: 0.9 }}>
+                    Tip: {error.actionableHint}
+                  </p>
+                )}
+              </AlertDescription>
             </Alert>
           )}
+
+          <label className="message-label">
+            Or paste a link or text
+            <textarea
+              value={text}
+              onChange={(event) => {
+                setText(event.target.value);
+                setResult(null);
+                setError(null);
+              }}
+              placeholder="A URL or a paragraph. Zero-width characters are invisible."
+              data-testid="input-text-analyze"
+            />
+          </label>
 
           <Alert className="tool-alert" data-testid="analyze-disclaimer">
             <TriangleAlert size={15} />
             <AlertTitle>Honest limits</AlertTitle>
             <AlertDescription>
-              Progressive chi-square, sample pair analysis, RS, and sequential Weighted Stego target this app’s sequential LSB (bit 0, raster prefix). Analyze also looks for this app’s unencrypted HSTG header in the first LSB bytes — that is how a short typed message still registers when WS does not. Adaptive embedding may look clean. A “detected” result is a statistical or framing flag, not proof of a specific hidden file. Leftover JPEG DCT-QIM files from older encodes may still look clean.
+              Lossless images get the LSB suite (header, weighted stego, sample pairs, RS). JPEG is checked for this app's DCT-QIM frame. A magnitude gap in an ordinary JPEG is not a detection. Adaptive LSB, fortress, and STDM are not tested. A clean result only covers the modes that ran.
             </AlertDescription>
           </Alert>
 
           {!result && (
             <div className="action-row">
-              <button className="button button-primary action-button" disabled={!canRun} onClick={run} data-testid="button-analyze">
-                <Search size={16} /> {running ? "Running detectors…" : "Run HSTG header + chi-square + SPA + RS + WS"} <ArrowRight size={15} />
+              <button
+                className="button button-primary action-button"
+                disabled={!canRun}
+                onClick={run}
+                aria-label="Run steganalysis detectors"
+                aria-busy={running}
+                data-testid="button-analyze"
+              >
+                {running ? (
+                  <><span className="button-loader" /> Running detectors…</>
+                ) : (
+                  <><Search size={16} /> Run analysis <ArrowRight size={15} /></>
+                )}
               </button>
               {error && (
-                <button className="button button-ghost reset-button" onClick={reset} data-testid="button-reset-analyze">
-                  <Plus size={15} /> Start over
-                </button>
+                <div style={{ display: "flex", gap: 10, width: "100%", marginTop: 6 }}>
+                  {error.isRetryable && (
+                    <button
+                      className="button button-secondary"
+                      style={{ flex: 1 }}
+                      disabled={(!cover && !text.trim()) || running}
+                      onClick={run}
+                      aria-label="Retry analysis"
+                      data-testid="button-retry-analyze"
+                    >
+                      <RotateCw size={14} /> Retry analysis
+                    </button>
+                  )}
+                  <button
+                    className="button button-ghost reset-button"
+                    style={{ flex: 1, marginTop: 0 }}
+                    onClick={reset}
+                    aria-label="Start over"
+                    data-testid="button-reset-analyze"
+                  >
+                    <Plus size={15} /> Start over
+                  </button>
+                </div>
               )}
             </div>
           )}
           {result && (
-            <button className="button button-ghost reset-button" onClick={reset} data-testid="button-another-analyze">
-              <Plus size={15} /> Analyse another image
+            <button className="button button-ghost reset-button" onClick={reset} aria-label="Analyse another file" data-testid="button-another-analyze">
+              <Plus size={15} /> Analyse another file
             </button>
           )}
         </div>
 
         <aside className={result ? "result-panel complete" : "result-panel"}>
           {result ? (
-            <AnalyzeResult result={result} fileName={cover?.file.name ?? "image"} />
+            <AnalyzeResult result={result} fileName={cover?.file.name ?? (text.trim() ? "pasted text" : "file")} />
           ) : (
-            <EmptyResult mode="analyze" ready={!!cover} idleLabel="SELECT AN IMAGE TO BEGIN" readyLabel="READY WHEN YOU ARE" />
+            <EmptyResult mode="analyze" ready={!!cover || text.trim().length > 0} idleLabel="SELECT A FILE OR PASTE TEXT" readyLabel="READY WHEN YOU ARE" />
           )}
         </aside>
       </div>
@@ -237,64 +314,123 @@ function WsScoreCurve({ ws }: { ws: SequentialWsResult }) {
   );
 }
 
+function headline(result: AnalyzeResponse) {
+  if (isSuspected(result.verdict)) {
+    const named = result.suspected_modes.map((mode) => modeLabel(mode.mode)).join(" · ");
+    return <>{named || "A tested mode"}<br /><i>may be hiding here.</i></>;
+  }
+  if (result.verdict === "inconclusive") {
+    return <>Not enough<br /><i>to call it.</i></>;
+  }
+  return <>No tested mode<br /><i>flagged.</i></>;
+}
+
 function AnalyzeResult({ result, fileName }: { result: AnalyzeResponse; fileName: string }) {
-  const suspected = result.verdict === "lsb_suspected";
   const chi = result.chi_square;
   const spa = result.sample_pairs;
   const rs = result.rs_analysis;
   const primary = result.primary_sets;
   const ws = result.sequential_ws;
   const hstg = result.hstg_header;
+  const spatial = result.media_kind === "lossless_image" && chi && spa && rs && primary && ws && hstg;
   return (
     <div className="success-result">
       <div className="success-mark"><Search size={18} /></div>
       <div className="eyebrow">STEGANALYSIS / 03</div>
-      <h2>{suspected ? <>LSB may be<br /><i>hiding here.</i></> : <>Nothing obvious<br /><i>in the LSBs.</i></>}</h2>
+      <h2>{headline(result)}</h2>
       <div className="result-stats">
         <span><small>FILE</small>{fileName}</span>
         <span><small>VERDICT</small><b>{verdictLabel(result.verdict)}</b></span>
-        <span data-testid="stat-hstg-header"><small>HSTG HEADER</small>{hstg?.found ? "FOUND" : "ABSENT"}</span>
-        <span><small>CHI-SQUARE</small>{flagLabel(chi?.detected)} · p={formatScore(chi?.stego_probability)}</span>
-        <span><small>SAMPLE PAIRS</small>{flagLabel(spa?.detected)} · ê={formatScore(spa?.estimated_payload)}</span>
-        <span><small>RS ANALYSIS</small>{flagLabel(rs?.detected)} · ê={formatScore(rs?.estimated_payload)}</span>
-        <span><small>PRIMARY SETS</small>{flagLabel(primary?.detected)} · ê={formatScore(primary?.estimated_payload)}</span>
-        <span data-testid="stat-sequential-ws">
-          <small>WEIGHTED STEGO</small>
-          {flagLabel(ws?.detected)} · p̂={formatScore(ws ? ws.estimated_change_rate * 2 : undefined)}
+        <span data-testid="stat-media-kind"><small>CARRIER</small>{result.media_kind.replaceAll("_", " ").toUpperCase()}</span>
+        <span data-testid="stat-suspected-modes">
+          <small>SUSPECTED</small>
+          {result.suspected_modes.length ? result.suspected_modes.map((mode) => modeLabel(mode.mode)).join(", ") : "NONE"}
         </span>
+        {spatial && (
+          <>
+            <span data-testid="stat-hstg-header"><small>HSTG HEADER</small>{hstg.found ? "FOUND" : "ABSENT"}</span>
+            <span><small>CHI-SQUARE</small>{flagLabel(chi.detected)} · p={formatScore(chi.stego_probability)}</span>
+            <span><small>SAMPLE PAIRS</small>{flagLabel(spa.detected)} · ê={formatScore(spa.estimated_payload)}</span>
+            <span><small>RS ANALYSIS</small>{flagLabel(rs.detected)} · ê={formatScore(rs.estimated_payload)}</span>
+            <span><small>PRIMARY SETS</small>{flagLabel(primary.detected)} · ê={formatScore(primary.estimated_payload)}</span>
+            <span data-testid="stat-sequential-ws">
+              <small>WEIGHTED STEGO</small>
+              {flagLabel(ws.detected)} · p̂={formatScore(ws.estimated_change_rate * 2)}
+            </span>
+          </>
+        )}
       </div>
-      <WsScoreCurve ws={ws} />
+      <SuiteList suites={result.suites} />
+      {spatial ? <WsScoreCurve ws={ws} /> : null}
+      <NotTestedList modes={result.not_tested} />
       <TechnicalDetails
         rows={[
           { label: "VERDICT", value: result.verdict },
-          { label: "HSTG HEADER", value: hstg?.found ? "FOUND" : "ABSENT" },
-          { label: "HSTG BPC", value: formatInt(hstg?.bits_per_channel) },
-          { label: "HSTG WRAPPER BYTES", value: formatInt(hstg?.payload_bytes) },
-          { label: "CHI-SQUARE DETECTED", value: yesNo(chi?.detected) },
-          { label: "CHI-SQUARE PREFIX", value: yesNo(chi?.prefix_detected) },
-          { label: "CHI-SQUARE P(STEGO)", value: formatScore(chi?.stego_probability, 4) },
-          { label: "CHI-SQUARE STAT", value: formatScore(chi?.chi2_stat, 2) },
-          { label: "SPA DETECTED", value: yesNo(spa?.detected) },
-          { label: "SPA EST. PAYLOAD", value: formatScore(spa?.estimated_payload, 4) },
-          { label: "RS DETECTED", value: yesNo(rs?.detected) },
-          { label: "RS EST. PAYLOAD", value: formatScore(rs?.estimated_payload, 4) },
-          { label: "PRIMARY SETS DETECTED", value: yesNo(primary?.detected) },
-          { label: "PRIMARY SETS EST. PAYLOAD", value: formatScore(primary?.estimated_payload, 4) },
-          { label: "WS DECISION", value: wsDecisionLabel(ws?.decision) },
-          { label: "WS DETECTED", value: yesNo(ws?.detected) },
-          { label: "WS Z-SCORE", value: formatScore(ws?.score, 3) },
-          { label: "WS ADJ. P", value: formatScore(ws?.p_value, 4) },
-          { label: "WS CHANGE RATE β", value: formatScore(ws?.estimated_change_rate, 4) },
-          { label: "WS PREFIX SAMPLES", value: formatInt(ws?.estimated_prefix_samples) },
-          { label: "WS PAYLOAD BITS", value: formatInt(ws?.estimated_payload_bits) },
-          { label: "WS RED p̂", value: formatScore(ws?.channel_scores?.red, 3) },
-          { label: "WS GREEN p̂", value: formatScore(ws?.channel_scores?.green, 3) },
-          { label: "WS BLUE p̂", value: formatScore(ws?.channel_scores?.blue, 3) },
-          { label: "WS RUNTIME MS", value: formatScore(ws?.runtime_ms, 1) },
-          { label: "WS VERSION", value: ws?.implementation_version ?? "—" },
+          { label: "CARRIER", value: result.media_kind },
+          { label: "SUSPECTED", value: result.suspected_modes.map((mode) => mode.mode).join(", ") || "NONE" },
+          ...(spatial ? [
+            { label: "HSTG HEADER", value: hstg.found ? "FOUND" : "ABSENT" },
+            { label: "HSTG BPC", value: formatInt(hstg.bits_per_channel) },
+            { label: "HSTG WRAPPER BYTES", value: formatInt(hstg.payload_bytes) },
+            { label: "CHI-SQUARE DETECTED", value: yesNo(chi.detected) },
+            { label: "CHI-SQUARE PREFIX", value: yesNo(chi.prefix_detected) },
+            { label: "CHI-SQUARE P(STEGO)", value: formatScore(chi.stego_probability, 4) },
+            { label: "CHI-SQUARE STAT", value: formatScore(chi.chi2_stat, 2) },
+            { label: "SPA DETECTED", value: yesNo(spa.detected) },
+            { label: "SPA EST. PAYLOAD", value: formatScore(spa.estimated_payload, 4) },
+            { label: "RS DETECTED", value: yesNo(rs.detected) },
+            { label: "RS EST. PAYLOAD", value: formatScore(rs.estimated_payload, 4) },
+            { label: "PRIMARY SETS DETECTED", value: yesNo(primary.detected) },
+            { label: "PRIMARY SETS EST. PAYLOAD", value: formatScore(primary.estimated_payload, 4) },
+            { label: "WS DECISION", value: wsDecisionLabel(ws.decision) },
+            { label: "WS DETECTED", value: yesNo(ws.detected) },
+            { label: "WS Z-SCORE", value: formatScore(ws.score, 3) },
+            { label: "WS ADJ. P", value: formatScore(ws.p_value, 4) },
+            { label: "WS CHANGE RATE β", value: formatScore(ws.estimated_change_rate, 4) },
+            { label: "WS PREFIX SAMPLES", value: formatInt(ws.estimated_prefix_samples) },
+            { label: "WS PAYLOAD BITS", value: formatInt(ws.estimated_payload_bits) },
+            { label: "WS RED p̂", value: formatScore(ws.channel_scores?.red, 3) },
+            { label: "WS GREEN p̂", value: formatScore(ws.channel_scores?.green, 3) },
+            { label: "WS BLUE p̂", value: formatScore(ws.channel_scores?.blue, 3) },
+            { label: "WS RUNTIME MS", value: formatScore(ws.runtime_ms, 1) },
+            { label: "WS VERSION", value: ws.implementation_version ?? "—" },
+          ] : []),
+          ...result.suites.map((suite) => ({
+            label: suite.id.replaceAll("_", " ").toUpperCase(),
+            value: `${suite.decision.toUpperCase()} · ${formatScore(suite.score, 4)}`,
+          })),
         ]}
-        note="The headline verdict is this app’s sequential HSTG LSB header, sequential Weighted Stego, or SPA and RS both estimating ≥ 0.15 on a non-JPEG. A short typed message often misses WS (too few replaced samples) but still carries the HSTG wrapper. Chi-square and primary sets are scores only. JPEG cannot carry this app’s spatial LSB. Adaptive embedding may look clean. Suspected is not proof of a specific hidden file."
+        note="The headline names only modes a detector is allowed to accuse. Chi-square and primary sets do not vote. Adaptive LSB, fortress, and STDM are listed as not tested. Suspected is not proof of a specific hidden file."
       />
+    </div>
+  );
+}
+
+function SuiteList({ suites }: { suites: SuiteReport[] }) {
+  if (!suites.length) return null;
+  return (
+    <div className="result-stats" data-testid="suite-list">
+      {suites.map((suite) => (
+        <span key={suite.id} data-testid={`suite-${suite.id}`}>
+          <small>{modeLabel(suite.mode)} · {suite.id.replaceAll("_", " ").toUpperCase()}</small>
+          {suite.decision.toUpperCase()} · {formatScore(suite.score, 3)}
+          {suite.placement ? ` · ${suite.placement}` : ""}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function NotTestedList({ modes }: { modes: NotTestedMode[] }) {
+  if (!modes.length) return null;
+  return (
+    <div className="form-hint" data-testid="not-tested-list" style={{ marginTop: 12 }}>
+      <div>NOT TESTED</div>
+      <ul>
+        {modes.map((mode) => (
+          <li key={mode.mode}><b>{modeLabel(mode.mode)}</b> — {mode.reason}</li>
+        ))}
+      </ul>
     </div>
   );
 }

@@ -1,0 +1,86 @@
+\section{Technology stack}
+\label{sec:stack}
+
+The pipeline runs as two programs that agree on one byte layout. The browser builds the container and writes the PNG for a normal encode. The Python service answers capacity, the same image operations, and analysis. A generated client keeps the browser's view of the HTTP API aligned with the service. Table~\ref{tab:stack} is the stack on that path. Table~\ref{tab:unused} lists libraries that are installed beside it for earlier experiments.
+
+\begin{table}[ht]
+\centering
+\small
+\caption{Components on the running path.}
+\label{tab:stack}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Layer & Choice & Role in this project \\
+\midrule
+Language & TypeScript, Python 3.11 & Browser logic; API and engines \\
+UI & React 19.1 & Encode, Decode, Analyze screens \\
+Routing & Wouter 3 & Client-side paths, no server router \\
+Server state & TanStack Query 5 & Request cache and retries \\
+Styling & Tailwind CSS 4, Radix & Layout and accessible controls \\
+Validation & Zod 3 & Shapes shared with the generated client \\
+Browser crypto & Web Crypto & PBKDF2 and AES-GCM \\
+Build & Vite 7 & Development server and static bundle \\
+Browser tests & Playwright & End-to-end checks on the PNG path \\
+API & FastAPI 0.109, Uvicorn & HTTP, multipart uploads, headers \\
+Models & Pydantic 2 & Request and response schemas \\
+Images & Pillow 10, NumPy & Decode, encode, array ops \\
+Metrics & scikit-image & SSIM \\
+Numerics & SciPy & DCT and the Sobel cost \\
+Cipher & \texttt{cryptography} 42 & AES-GCM and PBKDF2 \\
+ECC & \texttt{reedsolo} 1.7 & RS(255,\,223) \\
+Contract & OpenAPI, Orval & Generated TypeScript client \\
+Front host & Vercel & Static files, SPA rewrite \\
+API host & Render & \texttt{uvicorn}, health check \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[ht]
+\centering
+\caption{Pinned around the project and not used by the running API.}
+\label{tab:unused}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Component & Why it is present \\
+\midrule
+Celery, Redis & An earlier plan for background jobs \\
+SQLAlchemy, Alembic, PostgreSQL & An earlier plan for stored jobs \\
+PyTorch, torchvision & Study of neural detectors \\
+librosa, soundfile & Audio experiments beside the API \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The runtime file used on Render states the split directly. Torch, librosa, Celery, and Postgres are not imported by the application entry point. The hosted process installs FastAPI, Uvicorn, Pydantic, NumPy, Pillow, SciPy, scikit-image, the cryptography package, reedsolo, and the multipart parser.
+
+\subsection{The browser}
+
+The interface is a single-page application. React 19 renders three tools and a home page. Wouter maps \texttt{/encode}, \texttt{/decode}, and \texttt{/analyze} without a server round trip for navigation. TanStack Query is the data layer for the calls that do leave the browser. Tailwind and Radix supply the controls: file drop zones, the password field, and the progress states. Zod is the schema library used by the generated API client.
+
+The cryptographic half of a normal encode does not wait for the server. The Web Crypto API derives the key and runs AES-GCM. A small Reed--Solomon implementation in the same TypeScript tree matches the Python container byte for byte. Pixel work can run in a Web Worker so the page stays responsive. If the worker fails to load, the same functions run on the calling thread. The worker is an optimisation. It is not a second algorithm.
+
+An offline banner watches the browser's online flag. PNG embedding can continue without the API. Capacity against the server, and analysis, cannot.
+
+\subsection{The service}
+
+FastAPI exposes the routes under \texttt{/api}. Uvicorn serves them. Pydantic models define the JSON that comes back from capacity, decode, and analyze. Encode returns the image bytes themselves, with the quality numbers in headers, because a generated client that only keeps the body would drop those headers. The browser therefore uses a plain \texttt{fetch} for encode and reads \texttt{X-Stego-*} itself.
+
+CORS is open when the environment variable is unset, which matches a development setup where the Vite server and the API have different origins. A deployment can set an allow-list. Credentials are not accepted on that middleware. The API has no login. Section~\ref{sec:app} treats that as a property of the current code, and Section~\ref{sec:limits} treats it as a limit.
+
+Pillow decodes the upload and writes a PNG. NumPy holds the sample array. The spatial embedder unpacks the payload into bits, clears the low bits of each chosen sample, and writes the new low bits. SciPy supplies the Sobel filter used by the adaptive embedder.
+
+\subsection{One wire format, two implementations}
+
+The rule that keeps the two sides honest is mechanical. The container version constant lives in the Python framing module and is mirrored in the TypeScript module. A change to the header layout has to change both. The test suite checks round trips: a container built on one side can be parsed on the other, and a PNG written with the sequential LSB packer can be read by the Python embedder.
+
+The shared objects are the magic bytes, the version byte, the flag bits, the header field widths and their endianness, the PBKDF2 parameters, the AES-GCM layout, the CRC-32, the SHA-256 of the raw payload, and the Reed--Solomon parameters. Endianness is part of the format. Multi-byte integers in the version-2 header are big-endian.
+
+\subsection{Build, contract, and deploy}
+
+The frontend is a pnpm workspace. The application package is \texttt{@workspace/harpocrates}. The OpenAPI description is the source for Orval, which generates a typed client and Zod schemas. Hand-written encode code sits beside that client where headers matter.
+
+The Vercel configuration builds the Vite bundle and rewrites every path to \texttt{index.html}, which is what a client-side router needs. The Render configuration starts Uvicorn on the platform port, sets Python 3.11.11, and checks \texttt{/api/healthz}. That health route returns a small JSON object whose status field is \texttt{ok}. It does not embed or decode anything.
+
+\subsection{Tests that lock the stack}
+
+Pytest covers the container, the capacity arithmetic, the image endpoints, and the steganalysis voting rule. Playwright checks that the browser result stays a lossless PNG. Section~\ref{sec:eval} describes what those checks lock.

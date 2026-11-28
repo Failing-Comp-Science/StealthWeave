@@ -1,0 +1,25 @@
+\section{Image embedding}
+\label{sec:image}
+
+The image stage is the last write in the pipeline. It receives the sealed container from Section~\ref{sec:crypto} and places those bytes in the picture. It uses the least significant bit of each colour sample and saves a PNG. That file is the lossless result: a direct copy still holds every bit that was written.
+
+\subsection{Spatial LSB}
+
+Least-significant-bit replacement stores payload bits in the lowest bit or bits of each colour sample. A sample is an integer from 0 to 255. Changing the lowest bit changes that integer by one, which is one part in 255 of the full scale. At one bit per channel the change is the smallest step the file format can represent.
+
+The writer can use one, two, or three bits of each sample. The pipeline uses one. The fit check has already refused a container that does not fit at that depth. On the way back the reader tries one bit, then two, then three, and keeps the depth whose CRC-32 matches, so a file written with a deeper setting can still be opened.
+
+The bits follow the picture in reading order: rows from top to bottom, and inside a row the red, green, and blue samples from left to right. A transparency channel is dropped before the write, and the PNG that comes back is an ordinary colour image. The browser and the server pack those bits the same way, so a file from one side opens on the other.
+
+Because the version-1 header occupies the first 14 bytes, the first 112 bits of a one-bit embed are that header. They include the ASCII letters of \texttt{HSTG}. A detector that knows this layout can look there directly. Section~\ref{sec:detect} does exactly that. Sequential embedding of a long random payload also leaves the statistical traces that sample-pair analysis and regular/singular analysis were built to estimate. A short message leaves a short trace. The header scan is aimed at that short-message case, where the classical rate estimators often stay quiet.
+
+PNG is the output because the samples are stored exactly, so the bits read back are the bits written. The browser treats the bit error rate of this path as zero. If every sample carried a random bit, about half the samples would change by 1, the mean squared error would be $1/2$, and the peak signal-to-noise ratio would be
+\begin{equation}
+\label{eq:psnr}
+\mathrm{PSNR} = 20 \log_{10} \left( \frac{255}{\sqrt{1/2}} \right) \approx 51.1\,\mathrm{dB}.
+\end{equation}
+A real message changes only the start of the picture, so most samples are untouched and the figure for the whole image is higher. Structural similarity, computed when both arrays are in hand, stays essentially at 1 for a one-level change.
+
+\subsection{Why the result is a PNG}
+
+This stage assumes the sample values will be kept. PNG does that. A later tool that rewrites the pixels can move those last bits, and the seal then fails rather than returning a damaged message. The pipeline therefore hands back a PNG and expects that file to be the one that comes home. Section~\ref{sec:eval} uses the one-bit formula above as the quality figure for this path.

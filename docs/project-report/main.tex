@@ -1,0 +1,182 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{microtype}
+\usepackage{setspace}
+\setstretch{1.05}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+
+\setlist[itemize]{topsep=0.35em,itemsep=0.2em,leftmargin=1.4em}
+\setlist[enumerate]{topsep=0.35em,itemsep=0.2em,leftmargin=1.4em}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyfoot[L]{\small Harpocrates}
+\fancyfoot[R]{\small \thepage}
+\renewcommand{\headrulewidth}{0pt}
+\renewcommand{\footrulewidth}{0.3pt}
+\fancypagestyle{plain}{%
+  \fancyhf{}%
+  \fancyfoot[L]{\small Harpocrates}%
+  \fancyfoot[R]{\small \thepage}%
+  \renewcommand{\headrulewidth}{0pt}%
+  \renewcommand{\footrulewidth}{0.3pt}%
+}
+
+\hypersetup{
+  pdftitle={Harpocrates: a project report},
+  pdfauthor={Harpocrates project report}
+}
+
+\title{Harpocrates}
+\author{}
+\date{}
+
+\begin{document}
+
+\pagenumbering{roman}
+
+\section*{Abstract}
+\addcontentsline{toc}{section}{Abstract}
+
+Harpocrates hides a message or a file inside an ordinary image, and later recovers the same bytes with the same password. The work runs as one pipeline. The cover is read, the payload is checked against the room in that cover, and the payload is packed into a single container. That container is sealed with AES-256-GCM under a key derived from the password, then written into the image. A normal encode writes one least-significant bit per colour sample and saves a PNG, so the bits that were written are the bits that come back.
+
+The container is called HSTG. It records what kind of payload was hidden, how long it was, and a SHA-256 digest of the original bytes. Optional compression and a Reed--Solomon code sit inside the same container, each marked by a flag so extraction can undo them in order. A short outer header, protected by a CRC-32 checksum, tells the reader how many bits to collect. Analysis is the last stage of the same system: it inspects an image or a piece of text and reports whether a known hiding method appears to be present. It does not need the password, and it does not return the hidden bytes.
+
+The same container and the same cipher are reused when the carrier changes. A JPEG writer places the container with quantisation index modulation. Library stages do the same job for sound, for a URL, and for text. This report follows that pipeline from the dropped file to the recovered message, names the stack that runs it, and records the measurements already stored with the project.
+
+\vspace{0.6em}
+\noindent\textbf{Keywords:} steganography, AES-256-GCM, PBKDF2, SHA-256, Reed--Solomon, LSB, steganalysis.
+
+\clearpage
+\tableofcontents
+\listoffigures
+\listoftables
+
+\section*{Abbreviations}
+\addcontentsline{toc}{section}{Abbreviations}
+
+\begin{center}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}ll@{\hspace{1.6em}}ll@{}}
+\toprule
+Short form & Meaning & Short form & Meaning \\
+\midrule
+AC & DCT coefficient other than the block mean & LSB & Least significant bit \\
+AES & Advanced Encryption Standard & MIME & Media type beside a file name \\
+API & Application programming interface & PBKDF2 & Password-Based Key Derivation Function 2 \\
+BER & Bit error rate & PNG & Portable Network Graphics \\
+BPP & Bits per pixel & PSNR & Peak signal-to-noise ratio \\
+CRC & Cyclic redundancy check & QIM & Quantisation index modulation \\
+DCT & Discrete cosine transform & RGB & Red, green, and blue channels \\
+DEFLATE & Compression method used by zlib & RS & Reed--Solomon; also regular/singular \\
+ECC & Error-correcting code & SHA & Secure Hash Algorithm \\
+GCM & Galois/Counter Mode & SNR & Signal-to-noise ratio \\
+HMAC & Hash-based message authentication code & SPA & Sample-pair analysis \\
+HSTG & Container magic bytes (\texttt{HSTG}) & SSIM & Structural similarity index \\
+JPEG & JPEG still-image coding & STDM & Spread-transform dither modulation \\
+KDF & Key-derivation function & WS & Weighted stego \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\newpage
+\pagenumbering{arabic}
+\setcounter{page}{1}
+
+\input{chap01-intro}
+\input{chap02-phases}
+\input{chap03-stack}
+\input{chap04-crypto}
+\input{chap05-image}
+\input{chap06-engines}
+\input{chap07-steganalysis}
+\input{chap08-application}
+\input{chap09-evaluation}
+\input{chap10-conclusion}
+
+\begin{thebibliography}{99}
+\footnotesize
+\setlength{\itemsep}{0.2em}
+\setlength{\parsep}{0pt}
+
+\bibitem{nistgcm}
+M.~Dworkin,
+``Recommendation for Block Cipher Modes of Operation: Galois/Counter Mode (GCM) and GMAC,''
+NIST Special Publication 800-38D, 2007.
+
+\bibitem{nistkdf}
+M.~S.~Turan, E.~Barker, W.~Burr, and L.~Chen,
+``Recommendation for Password-Based Key Derivation, Part 1: Storage Applications,''
+NIST Special Publication 800-132, 2010.
+
+\bibitem{fips180}
+NIST,
+``Secure Hash Standard (SHS),''
+FIPS PUB 180-4, 2015.
+
+\bibitem{rfc1951}
+P.~Deutsch,
+``DEFLATE Compressed Data Format Specification version 1.3,''
+RFC 1951, 1996.
+
+\bibitem{reedsolomon}
+I.~S.~Reed and G.~Solomon,
+``Polynomial codes over certain finite fields,''
+\textit{Journal of the Society for Industrial and Applied Mathematics}, vol.~8, no.~2, pp.~300--304, 1960.
+
+\bibitem{chenwornell}
+B.~Chen and G.~W.~Wornell,
+``Quantization index modulation: A class of provably good methods for digital watermarking and information embedding,''
+\textit{IEEE Transactions on Information Theory}, vol.~47, no.~4, pp.~1423--1443, 2001.
+
+\bibitem{westfeld}
+A.~Westfeld and A.~Pfitzmann,
+``Attacks on steganographic systems,''
+in \textit{Information Hiding}, LNCS 1768, Springer, 2000, pp.~61--76.
+
+\bibitem{fridrichrs}
+J.~Fridrich, M.~Goljan, and R.~Du,
+``Reliable detection of LSB steganography in color and grayscale images,''
+in \textit{Proc.\ ACM Workshop on Multimedia and Security}, 2001, pp.~27--30.
+
+\bibitem{spa}
+S.~Dumitrescu, X.~Wu, and Z.~Wang,
+``Detection of LSB steganography via sample pair analysis,''
+\textit{IEEE Transactions on Signal Processing}, vol.~51, no.~7, pp.~1995--2007, 2003.
+
+\bibitem{kerws}
+A.~D.~Ker,
+``A weighted stego image detector for sequential LSB replacement,''
+technical report, Department of Computer Science, University of Oxford.
+The sequential estimator in this project follows that formula and the later revision with R.~B\"ohme.
+
+\bibitem{uniward}
+V.~Holub and J.~Fridrich,
+``Designing steganographic distortion using directional filters,''
+in \textit{IEEE International Workshop on Information Forensics and Security}, 2013.
+
+\bibitem{t81}
+ITU-T Recommendation T.81 / ISO/IEC 10918-1,
+``Digital compression and coding of continuous-tone still images,'' 1992.
+
+\bibitem{fastapi}
+S.~Ram\'irez,
+\textit{FastAPI}, software, \url{https://fastapi.tiangolo.com/}.
+
+\bibitem{react}
+Meta Platforms,
+\textit{React}, software, \url{https://react.dev/}.
+
+\end{thebibliography}
+
+\end{document}

@@ -18,22 +18,22 @@ export const HealthCheckResponse = zod.object({
 
 
 /**
- * Uploads a cover (image or video) and returns the maximum payload capacity for every compression preset, computed from the high-texture DCT block count (image) or usable I-frame DCT coefficient slots (video) at each preset's target quality. The cover type is detected server-side and the cover/payload matrix is enforced there: IMAGE cover -> {TEXT_MESSAGE, TEXT_FILE}; VIDEO cover -> {TEXT_MESSAGE, TEXT_FILE, IMAGE}. Invalid combinations return 400.
+ * Uploads a cover image and returns the maximum payload capacity for every compression preset, computed from the spatial LSB budget. The cover type is detected server-side and the cover/payload matrix is enforced there: IMAGE cover -> {TEXT_MESSAGE, TEXT_FILE, IMAGE}. Invalid combinations return 400.
  * NOTE: modeled as POST (not GET) because a browser cannot attach a multipart file body to a GET request.
  * @summary Compute payload capacity across all compression presets
  */
 export const StegoCapacityQueryParams = zod.object({
   "payload_type": zod.enum(['TEXT_MESSAGE', 'TEXT_FILE', 'IMAGE']).describe('TEXT_MESSAGE | TEXT_FILE | IMAGE'),
-  "preset": zod.enum(['LOSSLESS', 'CHAT_STANDARD', 'CHAT_HD']).optional().describe('Unified user-facing preset (LOSSLESS | CHAT_STANDARD | CHAT_HD). An explicitly sent legacy `compression_preset` wins over it for old clients. Legacy tokens (LOCAL_HIGH_CAPACITY, light\/standard\/heavy, bare QF\/CRF) are still accepted and resolve onto the unified axis. Default: LOSSLESS.\n'),
+  "preset": zod.enum(['LOSSLESS', 'CHAT_STANDARD', 'CHAT_HD']).optional().describe('Unified user-facing preset (LOSSLESS | CHAT_STANDARD | CHAT_HD). An explicitly sent legacy `compression_preset` wins over it for old clients. Legacy tokens (LOCAL_HIGH_CAPACITY, light\/standard\/heavy, bare QF) are still accepted and resolve onto the unified axis. Default: LOSSLESS.\n'),
   "compression_preset": zod.enum(['NO_COMPRESSION', 'CHAT_STANDARD', 'CHAT_HD']).optional().describe('LEGACY: Channel compression preset (NO_COMPRESSION | CHAT_STANDARD | CHAT_HD)')
 })
 
 export const StegoCapacityBody = zod.object({
-  "cover": zod.instanceof(File).describe('Cover image or video file')
+  "cover": zod.instanceof(File).describe('Cover image file')
 })
 
 export const StegoCapacityResponse = zod.object({
-  "cover_type": zod.enum(['IMAGE', 'VIDEO']),
+  "cover_type": zod.enum(['IMAGE']),
   "payload_type": zod.enum(['TEXT_MESSAGE', 'TEXT_FILE', 'IMAGE']),
   "compression_preset": zod.enum(['NO_COMPRESSION', 'CHAT_STANDARD', 'CHAT_HD']),
   "preset": zod.enum(['LOSSLESS', 'CHAT_STANDARD', 'CHAT_HD']).optional().describe('Unified user-facing preset echoed from the request; null when only a legacy compression_preset was sent'),
@@ -109,56 +109,3 @@ export const StegoImageDecodeResponse = zod.object({
   "payload_base64": zod.string().nullish(),
   "compressed": zod.boolean().nullish()
 })
-
-
-/**
- * Embeds an HSTG v2 container into a video using the I-frame DCT-QIM engine with an H.264 CRF re-encode. Returns the stego MP4 bytes. `compress=false` (default) skips DEFLATE.
- * @summary Embed a payload into a video cover
- */
-export const stegoVideoEncodeBodyPayloadTypeDefault = `TEXT_MESSAGE`;
-export const stegoVideoEncodeBodyPresetDefault = `LOSSLESS`;
-export const stegoVideoEncodeBodyPasswordDefault = ``;
-export const stegoVideoEncodeBodyCompressDefault = false;
-export const stegoVideoEncodeBodyCompressionPresetDefault = `NO_COMPRESSION`;
-export const stegoVideoEncodeBodyCarrierPresetDefault = `chat_standard`;
-export const stegoVideoEncodeBodyMessageDefault = ``;
-
-export const StegoVideoEncodeBody = zod.object({
-  "cover": zod.instanceof(File).optional().describe('Cover video'),
-  "payload_type": zod.enum(['TEXT_MESSAGE', 'TEXT_FILE', 'IMAGE']).default(stegoVideoEncodeBodyPayloadTypeDefault),
-  "preset": zod.string().default(stegoVideoEncodeBodyPresetDefault).describe('Unified preset (LOSSLESS | CHAT_STANDARD | CHAT_HD); legacy tokens (LOCAL_HIGH_CAPACITY, light | standard | heavy, bare CRF) still accepted'),
-  "password": zod.string().default(stegoVideoEncodeBodyPasswordDefault),
-  "compress": zod.boolean().default(stegoVideoEncodeBodyCompressDefault).describe('LEGACY: Apply DEFLATE'),
-  "compression_preset": zod.enum(['NO_COMPRESSION', 'CHAT_STANDARD', 'CHAT_HD']).default(stegoVideoEncodeBodyCompressionPresetDefault).describe('LEGACY: Channel compression preset'),
-  "carrier_preset": zod.enum(['chat_standard', 'chat_hd', 'lossless_high_capacity']).default(stegoVideoEncodeBodyCarrierPresetDefault).describe('LEGACY: Carrier preset'),
-  "payload_compression": zod.enum(['NO_COMPRESSION', 'DEFLATE']).optional().describe('LEGACY: Explicit payload compression choice'),
-  "message": zod.string().default(stegoVideoEncodeBodyMessageDefault),
-  "payload_file": zod.instanceof(File).optional(),
-  "payload_image": zod.instanceof(File).optional()
-})
-
-export const StegoVideoEncodeResponse = zod.unknown()
-
-
-/**
- * Reads the container back from a video and returns its payload.
- * @summary Extract the payload from a stego video
- */
-export const stegoVideoDecodeBodyPasswordDefault = ``;
-
-export const StegoVideoDecodeBody = zod.object({
-  "stego": zod.instanceof(File).describe('Stego video'),
-  "password": zod.string().default(stegoVideoDecodeBodyPasswordDefault)
-})
-
-export const StegoVideoDecodeResponse = zod.object({
-  "payload_type": zod.enum(['TEXT_MESSAGE', 'TEXT_FILE', 'IMAGE']),
-  "container_version": zod.number(),
-  "original_filename": zod.string().nullish(),
-  "mime_type": zod.string().nullish(),
-  "message": zod.string().nullish(),
-  "payload_base64": zod.string().nullish(),
-  "compressed": zod.boolean().nullish()
-})
-
-

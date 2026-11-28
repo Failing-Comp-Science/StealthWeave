@@ -200,32 +200,6 @@ def _measure_embed_times() -> Dict[str, Dict[str, float]]:
                 image_times[preset.value].append(time.time() - t0)
                 break
     out["image"] = {k: float(np.mean(v)) for k, v in image_times.items()}
-
-    # --- video engine ------------------------------------------------------
-    from modules.video_stego import VideoEmbedError, embed_video
-
-    cover_path = os.path.join(corpus.CORPUS_DIR, "cover_video.mp4")
-    corpus.video_cover(cover_path, seconds=3, fps=24, gop=24, seed=corpus.DEFAULT_SEED)
-    video_times: Dict[str, List[float]] = {p.value: [] for p in PRESETS}
-    tmp_dir = os.path.join(corpus.RESULTS_DIR, "samples")
-    os.makedirs(tmp_dir, exist_ok=True)
-    for preset in PRESETS:
-        for size in (96, 64, 48, 32):
-            container = _container(corpus.make_text_payload(size, "file"), "text_file", preset)
-            out_mp4 = os.path.join(tmp_dir, f"compression_probe_{preset.value}.mp4")
-            t0 = time.time()
-            try:
-                embed_video(cover_path, container, "standard", PASSWORD, out_path=out_mp4)
-            except VideoEmbedError:
-                continue
-            video_times[preset.value].append(time.time() - t0)
-            break
-        else:
-            print(f"[measure] WARNING: video embed did not fit for {preset.value}",
-                  flush=True)
-
-    out["video"] = {k: float(np.mean(v)) for k, v in video_times.items()}
-
     return out
 
 

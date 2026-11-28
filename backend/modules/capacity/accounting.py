@@ -1,12 +1,11 @@
 """
 Exact HSTG v2 channel accounting shared by the capacity calculators.
 
-Maps the *usable carrier bits* a cover offers (eligible blocks for images,
-mid-band DCT blocks summed over the I-frame grid for video) to the maximum
-original payload bytes, mirroring the REAL embed chain instead of the
+Maps the *usable carrier bits* a cover offers (eligible blocks for images)
+to the maximum original payload bytes, mirroring the REAL embed chain instead of the
 simplified two-term model the calculators previously used.
 
-The embed chain for the DCT-QIM family (image + video) is:
+The embed chain for JPEG DCT-QIM is:
 
     payload P
       -> [optional DEFLATE]                Q = deflate(P) iff it shrinks, else P
@@ -24,12 +23,11 @@ where
     container_len(P) = fixed_overhead + rs_encoded_len(compressed_len(P))
     compressed_len(P) = ceil(P / ratio)  when DEFLATE shrinks, else P
 
-The image/video calculators previously constrained the *container* size
+The image calculator previously constrained the *container* size
 against ``(available_bits - FRAMING_BITS)//8``, omitting the OUTER channel
 RS(255,223) expansion (~14.35%). That overstates capacity: a payload whose
-container fits the raw budget is rejected by ``encode_jpeg`` / the video
-engine, whose ``frame_bitstream`` re-encodes the whole container before
-framing. This module restores that layer, so advertised capacity embeds
+container fits the raw budget is rejected by ``encode_jpeg``.
+This module restores that layer, so advertised capacity embeds
 exactly at encode time.
 
 The spatial (LSB) engine stores the container directly inside the v1 14-byte

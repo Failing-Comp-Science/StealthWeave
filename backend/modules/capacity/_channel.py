@@ -1,8 +1,8 @@
 """
 Shared channel framing + Reed-Solomon channel coding for the DCT-QIM family.
 
-Both the image engine (``dct_embedder``) and the video engine
-(``modules.video_stego``) hide a container built by ``modules.container``.
+Both the JPEG DCT engine (``dct_embedder``) and the spatial LSB engine
+hide a container built by ``modules.container``.
 The container may be AES-256-GCM encrypted, and GCM authentication fails on
 any single bit flip, so error correction must happen OUTSIDE the container:
 
@@ -15,7 +15,7 @@ any single bit flip, so error correction must happen OUTSIDE the container:
        container to ``modules.container.parse_container``.
 
 The delta travels inside the frame so the extractor never needs the embedder's
-setting; the JPEG engine reads it from the JPEG DQT, the video engine from the
+setting; the JPEG engine reads it from the JPEG DQT and from the
 frame's own code bits.
 """
 from __future__ import annotations

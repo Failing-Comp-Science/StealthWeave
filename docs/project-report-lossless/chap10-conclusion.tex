@@ -1,0 +1,26 @@
+\section{Limits and conclusion}
+\label{sec:limits}
+
+\subsection{Limits}
+
+The pipeline is stateless. Encode, decode, and analyze answer whoever can reach the service, and they do not keep the upload. The upload ceiling is 256\,MiB. A deployment outside a lab still wants a login and a tighter size limit in front of those routes.
+
+The ordinary write puts a readable \texttt{HSTG} marker at the start of the colour samples, then seals the message behind it. The password hides the message. The marker remains visible to the analysis stage, which is how a short message is still noticed. A long sequential payload is also the case the classical estimators were built for. The suite is matched to this pipeline.
+
+The PNG has to travel as a PNG. A tool that rewrites the pixels can move the last bits, and the seal then fails. That is the boundary of a lossless write.
+
+On this path the Reed--Solomon parity sits inside the sealed container, so the AES-GCM tag is what notices a flipped bit. The code adds about fourteen percent, or one 32-byte block on a short message. It stays in the container so the extractor and the writer share one layout.
+
+Password stretching uses one hundred thousand iterations of PBKDF2-HMAC-SHA256. That raises the cost of guessing, and a weak password remains a weak password. A blank password still seals the outer frame, under a key anyone who knows the format can derive. A real password is what hides the container.
+
+\subsection{Conclusion}
+
+Harpocrates runs one lossless pipeline. A cover and a payload go in. The payload is checked for room, packed into one container, hashed with SHA-256, protected with Reed--Solomon, and sealed with AES-256-GCM under a key from PBKDF2-HMAC-SHA256. A short CRC-32 frame tells the reader how many bits to collect. The last stage writes one least significant bit per colour sample and saves a PNG. The browser and the Python service share that layout, so a file written on one side opens on the other. Extraction walks the stages backwards and returns the bytes only when the tag, the checksum, the length, and the digest all agree.
+
+Sound and text are further last stages of the same sealed payload. The detectors will name this pipeline's own marker, and they list the methods they did not run. The quality figure for the picture is the one-bit formula: about 51\,dB when every sample is used, and higher for a short message.
+
+The technical choices that define the pipeline are the ones fixed in the constants: the cipher and how the key is made, the two checksums, the Reed--Solomon block, the header, the order of the bits, and the rule for which detector may vote.
+
+\subsection{What a continuation would change first}
+
+A continuation can stay inside this pipeline. A service reachable outside a lab needs a login and a tighter upload limit. The cipher, the header, and the PNG write can stay as they are.
